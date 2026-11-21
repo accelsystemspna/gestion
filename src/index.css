@@ -460,10 +460,11 @@ html.dark .modal-overlay { background: rgba(0, 0, 0, 0.7); }
   }
   .pres-topbar-actions {
     display: flex !important;
+    flex-wrap: wrap !important;
     gap: 6px !important;
   }
   .pres-topbar-actions .btn {
-    flex: 1;
+    flex: 1 1 40%;
     font-size: 12px !important;
     padding: 8px 4px !important;
     white-space: nowrap;

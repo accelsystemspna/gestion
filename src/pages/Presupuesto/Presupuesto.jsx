@@ -104,7 +104,8 @@ export default function Presupuesto() {
   const [libreErr, setLibreErr] = useState('')
   const [subiendoLibre, setSubiendoLibre] = useState(false)
 
-  const [saving, setSaving] = useState(false)
+  const [saving, setSaving] = useState(false)   // false | 'presupuesto' | 'pedido'
+  const [recienGuardado, setRecienGuardado] = useState(null)   // { presupuesto, cliente } del último guardado
   const [exporting, setExporting] = useState(false)
 
   // Historial de presupuestos
@@ -324,10 +325,12 @@ export default function Presupuesto() {
     setShowHistorial(false)
   }
 
-  const guardar = async () => {
+  // aPedido: además de guardarlo, crea el pedido y lo abre en Pedidos
+  const guardar = async (aPedido = false) => {
     if (!cliSeleccionado) return
     if (!listaSel) { alert('Seleccioná una lista de precios antes de guardar.'); return }
-    setSaving(true)
+    setSaving(aPedido ? 'pedido' : 'presupuesto')
+    setRecienGuardado(null)
     const itemsMedida = {
       tipo: 'medida', nombre: descripcion || 'Trabajo a medida',
       cantidad: Number(cantidad) || 1, costo_unitario: ventaMedida, subtotal: costoMedida,
@@ -347,11 +350,14 @@ export default function Presupuesto() {
     if (error) { setSaving(false); return alert('Error: ' + error.message) }
     // Se espera: si después pasa a pedido, encuentra este documento y lo vincula en lugar de repetirlo.
     await presupuestoEnPanel({ presupuesto: guardado, orgId, clienteId: cliSeleccionado.id, celular: cliSeleccionado.telefono, branding, validez })
-    setSaving(false)
-    // El presupuesto pasa a Pedidos (con código de seguimiento, seña y saldo).
-    if (window.confirm('Presupuesto guardado.\n\n¿Pasarlo a Pedidos ahora? Se crea el pedido con su código de seguimiento y el precio se mantiene al día hasta que el cliente dé la seña.')) {
+    if (aPedido) {
+      // Pasa a Pedidos con su código de seguimiento, seña y saldo
       await pasarAPedido(guardado, cliSeleccionado)
+      setSaving(false)
+      return
     }
+    setSaving(false)
+    setRecienGuardado({ presupuesto: guardado, cliente: cliSeleccionado })
   }
 
   // Crea el pedido a partir de un presupuesto guardado y lo abre en la sección Pedidos.
@@ -470,9 +476,14 @@ export default function Presupuesto() {
           <button className="btn" onClick={abrirHistorial}>
             Historial
           </button>
-          <button className="btn" onClick={guardar} disabled={saving || !cliSeleccionado}
-            title={!cliSeleccionado ? 'Elegí o creá un cliente para guardar' : ''}>
-            {saving ? 'Guardando...' : 'Guardar'}
+          <button className="btn" onClick={() => guardar(false)} disabled={!!saving || !cliSeleccionado}
+            title={!cliSeleccionado ? 'Elegí o creá un cliente para guardar' : 'Lo guarda y el cliente lo ve en su panel'}>
+            {saving === 'presupuesto' ? 'Guardando...' : 'Guardar presupuesto'}
+          </button>
+          <button className="btn" onClick={() => guardar(true)} disabled={!!saving || !cliSeleccionado}
+            style={cliSeleccionado ? { borderColor: 'var(--primary)', color: 'var(--primary)' } : undefined}
+            title={!cliSeleccionado ? 'Elegí o creá un cliente para guardar' : 'Lo guarda y crea el pedido con su código de seguimiento'}>
+            {saving === 'pedido' ? 'Creando pedido...' : 'Guardar y pasar a pedido'}
           </button>
           <button
             className="btn btn-primary"
@@ -484,6 +495,21 @@ export default function Presupuesto() {
           </button>
         </div>
       </div>
+
+      {/* ── Presupuesto recién guardado ─────────────────────────────────── */}
+      {recienGuardado && (
+        <div role="status" style={{ display:'flex', alignItems:'center', gap:10, flexWrap:'wrap', background:'#f0fdf4', borderBottom:'1px solid #86efac', color:'#14532d', padding:'8px 20px', flexShrink:0, fontSize:13 }}>
+          <span style={{ flex:1, minWidth:220 }}>
+            <strong>Presupuesto{recienGuardado.presupuesto.numero ? ' N° ' + recienGuardado.presupuesto.numero : ''} guardado.</strong>{' '}
+            {recienGuardado.cliente?.nombre ? recienGuardado.cliente.nombre + ' ya lo ve' : 'El cliente ya lo ve'} en su panel. Queda en Historial.
+          </span>
+          <button className="btn btn-sm btn-primary" disabled={!!saving}
+            onClick={async () => { const r = recienGuardado; setRecienGuardado(null); setSaving('pedido'); await pasarAPedido(r.presupuesto, r.cliente); setSaving(false) }}>
+            Pasar a pedido ahora
+          </button>
+          <button className="btn btn-sm btn-ghost" style={{ color:'#14532d' }} onClick={() => setRecienGuardado(null)}>Cerrar</button>
+        </div>
+      )}
 
       {/* ── Aviso lista no seleccionada ─────────────────────────────────── */}
       {!listaSel && listas.length > 0 && (
