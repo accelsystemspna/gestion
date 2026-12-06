@@ -5,7 +5,7 @@
 //   Usuario (autenticado) → esta función → POST <portal>/wp-json/mayorista/v1/<ruta>
 //
 // Body: { accion, venta_id?, tienda_id?, ...datos }   (lista blanca de acciones abajo)
-//   Pedido (necesitan venta_id):  order, order-notify, order-tracking, order-item-status, order-label, order-delete, order-payment
+//   Pedido (necesitan venta_id):  order, order-notify, order-tracking, order-item-status, order-label, order-delete, order-payment, order-items
 //   Clientes (usan tienda_id):    leads, lead-status, lead-delete
 //
 // Los cambios que gestión pide por estas rutas NO vuelven por webhook: acá mismo se refleja
@@ -14,6 +14,7 @@ import { serve }        from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { ESTADOS_PRODUCCION, ajustarFasePorProduccion } from '../_shared/produccion.ts'
 import { expandirCombos } from '../_shared/combos.ts'
+import { renglonesDePedido, reemplazarRenglones, datosModificacion, guardarModificacion } from '../_shared/pedido_items.ts'
 
 const cors = {
   'Access-Control-Allow-Origin':  '*',
@@ -25,7 +26,7 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
 }
 
-const ACCIONES_PEDIDO = new Set(['order', 'order-notify', 'order-tracking', 'order-item-status', 'order-label', 'order-delete', 'order-payment'])
+const ACCIONES_PEDIDO = new Set(['order', 'order-notify', 'order-tracking', 'order-item-status', 'order-label', 'order-delete', 'order-payment', 'order-items'])
 const ACCIONES_LEADS  = new Set(['leads', 'lead-status', 'lead-delete'])
 const ESTADOS_LEAD    = new Set(['pendiente', 'aprobado', 'rechazado'])
 
@@ -83,6 +84,8 @@ async function llamarPortal(tienda: any, ruta: string, payload: Record<string, u
       res.status === 400 ? 'El portal rechazó el dato enviado.' :
       res.status === 401 ? 'El secret no coincide con el del portal.' :
       res.status === 403 ? 'El portal todavía no tiene un secret configurado.' :
+      res.status === 409 ? 'El pedido ya no se puede modificar (tiene pago o seña registrada).' :
+      res.status === 422 ? 'El portal no aceptó los productos.' :
       `El portal respondió HTTP ${res.status}.`
     return { ok: false, status: res.status, codigo: data?.code, error: detalle && res.status !== 401 && res.status !== 403 ? `${texto} ${detalle}` : texto }
   }
@@ -332,6 +335,34 @@ serve(async (req) => {
       if (r.data.aplicado === false && r.data.cobro) Object.assign(cambios, cobroDesdePortal(r.data.cobro))
       await admin.from('ventas').update(cambios).eq('id', venta.id)
       return json({ ok: true, aplicado: r.data.aplicado !== false, cobro: r.data.cobro ?? null })
+    }
+
+    // ── Cambiar los productos de un pedido pendiente de pago ─────────────────
+    // Reemplaza TODOS los renglones. Precios y total los pone el portal; acá se guarda lo que devolvió.
+    if (accion === 'order-items') {
+      const items = (Array.isArray(body.items) ? body.items : [])
+        .map((it: any) => ({ sku: String(it?.sku ?? '').trim(), cantidad: Math.floor(Number(it?.cantidad)) }))
+        .filter((it: any) => it.sku && it.cantidad > 0)
+      if (!items.length) return json({ ok: false, error: 'El pedido tiene que tener al menos un producto.' }, 400)
+      const payload: Record<string, unknown> = { order_id: orderId, items, notificar: body.notificar === true }
+      if (typeof body.logistica === 'string' && body.logistica.trim()) payload.logistica = body.logistica.trim()
+      const r = await llamarPortal(tienda, 'order-items', payload)
+      if (!r.ok) {
+        if (r.status === 404 && r.codigo === 'rest_no_route') return json({ ok: false, error: 'El portal todavía no tiene la versión del plugin que permite modificar pedidos.' })
+        if (r.status === 409) await guardarModificacion(admin, venta.id, { origen_editable: false })
+        return falla(r)
+      }
+      const pedido = r.data.order ?? {}
+      let aviso = ''
+      try {
+        const res = await reemplazarRenglones(admin, venta.id, renglonesDePedido(pedido.items), Number(pedido.total) || 0)
+        if (!res.cambiado && res.motivo) aviso = 'El portal guardó el cambio, pero acá no se actualizaron los productos (' + res.motivo + ').'
+      } catch (err) {
+        aviso = 'El portal guardó el cambio, pero acá falló: ' + (err instanceof Error ? err.message : String(err))
+      }
+      await guardarModificacion(admin, venta.id, datosModificacion(pedido))
+      const estado_web = await sincronizarDesdePortal(admin, venta, pedido)
+      return json({ ok: true, order: pedido, estado_web, aviso: aviso || null })
     }
 
     if (accion === 'order-delete') {

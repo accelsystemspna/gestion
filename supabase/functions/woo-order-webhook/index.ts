@@ -15,6 +15,7 @@ import { sendPushToOrg } from '../_shared/webpush.ts'
 import { ESTADOS_BORRADOR, filaPedido } from '../_shared/woo.ts'
 import { ajustarFasePorProduccion } from '../_shared/produccion.ts'
 import { expandirCombos } from '../_shared/combos.ts'
+import { renglonesDeLineItems, reemplazarRenglones, datosModificacion, guardarModificacion } from '../_shared/pedido_items.ts'
 
 function fmtMoneyAR(n: number): string {
   return '$ ' + Math.round(n).toLocaleString('es-AR')
@@ -293,11 +294,40 @@ serve(async (req) => {
     const cancelar = !mismoEstado && estadoWeb === 'cancelado' && existente.estado !== 'anulado' && !existente.factura_emitida
     if (cancelar) cambios.estado = 'anulado'
 
+    // Pedido modificado en el portal mientras está pendiente de pago: mismos id y estado, otros productos.
+    let modificado = false
+    if (esMayorista) {
+      const meta: Record<string, any> = {}
+      for (const m of order.meta_data ?? []) if (m?.key) meta[m.key] = m.value
+      await guardarModificacion(admin, existente.id, datosModificacion(meta))
+      if (String(meta.editable) === '1' && estadoWeb === 'esperando_pago' && Array.isArray(order.line_items)) {
+        try {
+          const r = await reemplazarRenglones(admin, existente.id, renglonesDeLineItems(order.line_items), Number(order.total) || 0)
+          modificado = r.cambiado
+          if (!r.cambiado && r.motivo) console.warn('[woo-order-webhook] modificación ignorada:', existente.id, r.motivo)
+        } catch (err) {
+          console.warn('[woo-order-webhook] modificación:', err)
+        }
+      }
+      if (modificado && !esBackfill) {
+        await sendPushToOrg(admin, tienda.user_id, {
+          title: 'Pedido modificado',
+          body:  `${existente.cliente_nombre ?? 'Pedido'} cambió los productos · ahora ${fmtMoneyAR(Number(order.total) || 0)}`,
+          url:   '/tiendas',
+          tag:   'venta-web-mod-' + existente.id,
+        }).catch(() => {})
+      }
+    }
+
     // Estado de fabricación por renglón (solo portal mayorista).
     const infoProd = produccionDe(order)
     const prodCambiados = await aplicarProduccion(admin, existente.id, order.line_items ?? [], infoProd)
 
     if (!Object.keys(cambios).length) {
+      if (modificado) {
+        await admin.from('ventas').update({ estado_web: existente.estado_web }).eq('id', existente.id)
+        return json({ ok: true, actualizado: true, modificado: true, venta_id: existente.id })
+      }
       if (!prodCambiados) return json({ ok: true, ya_existia: true, venta_id: existente.id })
       // Solo cambió la fabricación: se "toca" la venta (mismo valor) para que Tiendas se entere en tiempo real.
       await admin.from('ventas').update({ estado_web: existente.estado_web }).eq('id', existente.id)
@@ -335,7 +365,7 @@ serve(async (req) => {
       }
     }
     const fase = infoProd.length && estadoWeb !== 'cancelado' ? await ajustarFasePorProduccion(admin, existente.id) : null
-    return json({ ok: true, actualizado: true, venta_id: existente.id, estado_web: fase ?? (mismoEstado ? actual : estadoWeb) })
+    return json({ ok: true, actualizado: true, modificado, venta_id: existente.id, estado_web: fase ?? (mismoEstado ? actual : estadoWeb) })
   }
 
   if (!ESTADOS_NUEVOS.has(order.status)) {
@@ -400,6 +430,11 @@ serve(async (req) => {
   if (ventaErr) return json({ error: ventaErr.message }, 500)
   await guardarBultos(admin, venta.id, order)
   await guardarCobro(admin, venta.id, order)
+  if (esMayorista) {
+    const meta: Record<string, any> = {}
+    for (const m of order.meta_data ?? []) if (m?.key) meta[m.key] = m.value
+    await guardarModificacion(admin, venta.id, datosModificacion(meta))
+  }
 
   // Ítems — intentar matchear por SKU contra el catálogo; si no hay match, se
   // guarda como ítem libre (igual que un ítem libre cargado a mano en el POS).

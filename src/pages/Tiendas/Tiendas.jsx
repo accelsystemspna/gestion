@@ -8,6 +8,7 @@ import WooPanel from './woo/WooPanel'
 import MercadoLibrePanel from './MercadoLibrePanel'
 import ClientesPortal from './ClientesPortal'
 import CobroFacturas from '../../components/CobroFacturas'
+import EditarPedido from './EditarPedido'
 import { portalApi, imprimirEtiqueta, ventanaPreparando, ventanaError } from '../../lib/portalApi'
 import {
   ESTADOS_WEB, FASES, estadoWebDe, ordenWooId, perteneceATienda,
@@ -32,7 +33,7 @@ const CLAVE_PAPEL = 'mayorista_etiqueta_papel'
 
 // Bultos de la etiqueta (supabase_etiqueta_bultos.sql): si falta la columna se carga sin ella
 const COL_BULTOS = ', etiqueta_bultos'
-const COLUMNAS = COLUMNAS_BASE + ', sena_monto, saldo_cobrado, origen_numero, origen_logistica, origen_tracking, origen_tracking_url, origen_estado_portal, cliente_dni, cliente_empresa, cliente_direccion_envio, contacto_preferido'
+const COLUMNAS = COLUMNAS_BASE + ', sena_monto, saldo_cobrado, origen_numero, origen_logistica, origen_tracking, origen_tracking_url, origen_estado_portal, cliente_dni, cliente_empresa, cliente_direccion_envio, contacto_preferido, origen_editable, modificado_en, modificado_por'
 
 // Número con el que se reconoce el pedido: el del portal (2026-0014) o el de WooCommerce (#123)
 const numeroPedido = (v) => v.origen_numero ? `Pedido ${v.origen_numero}` : ordenWooId(v) ? `Pedido #${ordenWooId(v)}` : `Venta N° ${v.numero}`
@@ -212,6 +213,7 @@ export default function Tiendas() {
   const elegirPapel = (p) => { setPapel(p); try { localStorage.setItem(CLAVE_PAPEL, p) } catch { /* sin almacenamiento: vale para esta vez */ } }
   const [edicionTrack, setEdicionTrack]   = useState({ id: null, texto: '', avisar: false })  // seguimiento en edición
   const [pendientesPortal, setPendientesPortal] = useState(0) // clientes del portal esperando aprobación
+  const [editandoId, setEditandoId] = useState(null)          // pedido del portal con los productos en edición
 
   const cargar = async (silencioso = false) => {
     if (!silencioso) setLoading(true)
@@ -405,6 +407,20 @@ export default function Tiendas() {
     }, { recargarItems: false })
     if (!r) setItemsPedido((p) => ({ ...p, [venta.id]: antes }))
     return r
+  }
+
+  // Un pedido del portal se puede modificar mientras esté pendiente de pago y sin seña, saldo ni facturas.
+  const motivoNoEditable = (v) => {
+    if (estadoWebDe(v) !== 'esperando_pago') return 'El pago ya está acreditado: no se pueden cambiar los productos.'
+    if (Number(v.sena_monto) > 0 || v.saldo_cobrado || v.factura_emitida || facturadoVenta[v.id] > 0) return 'Ya tiene pago, seña o factura registrada: no se pueden cambiar los productos.'
+    if (v.origen_editable === false) return 'El portal ya no permite cambiar los productos de este pedido.'
+    return ''
+  }
+  const pedidoModificado = (v, r) => {
+    setEditandoId(null)
+    setMsg({ tipo: r.aviso ? 'error' : 'ok', texto: r.aviso || `Pedido modificado. Total nuevo: ${fmtMoney(r.order?.total ?? 0)}.` })
+    cargar(true)
+    setVersionItems(n => n + 1)
   }
 
   const avisarCliente = (venta) =>
@@ -999,7 +1015,26 @@ export default function Tiendas() {
 
                 {/* Qué hay que preparar */}
                 <div>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 8 }}>Productos del pedido</div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Productos del pedido</div>
+                    {esMay && e !== 'cancelado' && editandoId !== v.id && v.origen_editable === true && !motivoNoEditable(v) && (
+                      <button className="btn btn-sm" onClick={() => setEditandoId(v.id)} disabled={!!portalOcupado || !itemsPedido[v.id]}>Modificar pedido</button>
+                    )}
+                  </div>
+                  {esMay && v.modificado_en && (
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
+                      Modificado el {new Date(v.modificado_en).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                      {v.modificado_por === 'cliente' ? ' por el cliente' : v.modificado_por === 'gestion' ? ' por CC Design' : ''}
+                    </div>
+                  )}
+                  {esMay && e !== 'cancelado' && e !== 'completado' && motivoNoEditable(v) && e === 'esperando_pago' && (
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>{motivoNoEditable(v)}</div>
+                  )}
+                  {editandoId === v.id && (
+                    <div style={{ marginBottom: 10 }}>
+                      <EditarPedido venta={v} items={itemsPedido[v.id]} tienda={t} onCerrar={() => setEditandoId(null)} onGuardado={(r) => pedidoModificado(v, r)} />
+                    </div>
+                  )}
                   {(() => {
                     const prod = resumenProduccion(itemsPedido[v.id])
                     if (!prod) return null
