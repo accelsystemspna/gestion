@@ -14,7 +14,7 @@ import { serve }        from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { ESTADOS_PRODUCCION, ajustarFasePorProduccion } from '../_shared/produccion.ts'
 import { expandirCombos } from '../_shared/combos.ts'
-import { renglonesDePedido, reemplazarRenglones, datosModificacion, guardarModificacion } from '../_shared/pedido_items.ts'
+import { renglonesDePedido, reemplazarRenglones, datosModificacion, guardarModificacion, devolverFabricacionAlPortal } from '../_shared/pedido_items.ts'
 
 const cors = {
   'Access-Control-Allow-Origin':  '*',
@@ -356,12 +356,14 @@ serve(async (req) => {
       let aviso = ''
       try {
         const res = await reemplazarRenglones(admin, venta.id, renglonesDePedido(pedido.items), Number(pedido.total) || 0)
+        if (res.cambiado) await devolverFabricacionAlPortal(tienda, orderId, res.estados ?? [])
         if (!res.cambiado && res.motivo) aviso = 'El portal guardó el cambio, pero acá no se actualizaron los productos (' + res.motivo + ').'
       } catch (err) {
         aviso = 'El portal guardó el cambio, pero acá falló: ' + (err instanceof Error ? err.message : String(err))
       }
       await guardarModificacion(admin, venta.id, datosModificacion(pedido))
-      const estado_web = await sincronizarDesdePortal(admin, venta, pedido)
+      // La fabricación que trae la respuesta viene reiniciada por el portal: no se copia (gestión ya conservó la suya).
+      const estado_web = await sincronizarDesdePortal(admin, venta, { ...pedido, items: [] })
       return json({ ok: true, order: pedido, estado_web, aviso: aviso || null })
     }
 

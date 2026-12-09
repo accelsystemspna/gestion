@@ -15,7 +15,7 @@ import { sendPushToOrg } from '../_shared/webpush.ts'
 import { ESTADOS_BORRADOR, filaPedido } from '../_shared/woo.ts'
 import { ajustarFasePorProduccion } from '../_shared/produccion.ts'
 import { expandirCombos } from '../_shared/combos.ts'
-import { renglonesDeLineItems, reemplazarRenglones, datosModificacion, guardarModificacion } from '../_shared/pedido_items.ts'
+import { renglonesDeLineItems, reemplazarRenglones, datosModificacion, guardarModificacion, devolverFabricacionAlPortal } from '../_shared/pedido_items.ts'
 
 function fmtMoneyAR(n: number): string {
   return '$ ' + Math.round(n).toLocaleString('es-AR')
@@ -227,7 +227,7 @@ serve(async (req) => {
 
   const { data: tienda } = await admin
     .from('tiendas')
-    .select('id, user_id, nombre, activa, webhook_secret, lista_id, tipo')
+    .select('id, user_id, nombre, activa, webhook_secret, lista_id, tipo, url')
     .eq('id', tiendaId)
     .maybeSingle()
 
@@ -304,6 +304,8 @@ serve(async (req) => {
         try {
           const r = await reemplazarRenglones(admin, existente.id, renglonesDeLineItems(order.line_items), Number(order.total) || 0)
           modificado = r.cambiado
+          // El portal reinicia la fabricación al modificar: se le devuelve la de los productos que siguieron.
+          if (r.cambiado) await devolverFabricacionAlPortal(tienda, Number(order.id), r.estados ?? [])
           if (!r.cambiado && r.motivo) console.warn('[woo-order-webhook] modificación ignorada:', existente.id, r.motivo)
         } catch (err) {
           console.warn('[woo-order-webhook] modificación:', err)
@@ -320,7 +322,8 @@ serve(async (req) => {
     }
 
     // Estado de fabricación por renglón (solo portal mayorista).
-    const infoProd = produccionDe(order)
+    // Si se acaba de modificar, la fabricación del aviso viene reiniciada: manda la que conservó gestión.
+    const infoProd = modificado ? [] : produccionDe(order)
     const prodCambiados = await aplicarProduccion(admin, existente.id, order.line_items ?? [], infoProd)
 
     if (!Object.keys(cambios).length) {
