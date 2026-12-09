@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { precioVenta } from '../../lib/pricing'
 import ClienteForm from './ClienteForm'
@@ -9,6 +10,10 @@ import ImportarModal from './ImportarModal'
 import VentaDetalle from '../Ventas/VentaDetalle'
 import SaldoAFavor from './SaldoAFavor'
 import CuentaCorriente from './CuentaCorriente'
+import { ESTADOS as ESTADOS_PEDIDO } from '../../lib/pedidos'
+
+// Un pedido a medida cuenta como compra desde que se aceptó (con seña); presupuestados, rechazados y cancelados no.
+const PEDIDO_ES_COMPRA = ['aceptado', 'en_produccion', 'listo', 'entregado']
 import { fmtCuit, soloDigitos } from '../../lib/cuit'
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -83,7 +88,9 @@ const S = {
 
 // ── panel de detalle ──────────────────────────────────────────────────────────
 function DetallePanel({ cliente, estadoAcceso, onAccesoEnviado, onClose, onEdit, onDelete, onSaldo }) {
+  const navigate = useNavigate()
   const [ventas,         setVentas]         = useState([])
+  const [pedidos,        setPedidos]        = useState([])
   const [loading,        setLoading]        = useState(true)
   const [ventaDetalleId, setVentaDetalleId] = useState(null)
   const [recalculating,  setRecalculating]  = useState(false)
@@ -105,6 +112,14 @@ function DetallePanel({ cliente, estadoAcceso, onAccesoEnviado, onClose, onEdit,
   }
 
   useEffect(() => { loadVentas() }, [cliente])
+
+  useEffect(() => {
+    if (!cliente) return
+    supabase.from('pedidos').select('id, numero, codigo, estado, total, saldo, created_at')
+      .eq('cliente_id', cliente.id).in('estado', PEDIDO_ES_COMPRA)
+      .order('created_at', { ascending: false })
+      .then(({ data, error }) => { if (error) console.error('[pedidos cliente]', error); setPedidos(data ?? []) })
+  }, [cliente])
 
   // ── Recalcular precios de ventas pendientes en cuenta corriente ──────────
   const recalcularPreciosCC = async () => {
@@ -215,7 +230,7 @@ function DetallePanel({ cliente, estadoAcceso, onAccesoEnviado, onClose, onEdit,
 
   const ventasActivas    = ventas.filter(v => v.estado !== 'anulado')
   const ventasCCPend     = ventas.filter(v => v.forma_pago === 'cuenta_corriente' && ['pendiente', 'parcial'].includes(v.estado))
-  const total            = ventasActivas.reduce((s, v) => s + (v.total ?? 0), 0)
+  const total            = ventasActivas.reduce((s, v) => s + (v.total ?? 0), 0) + pedidos.reduce((s, p) => s + (Number(p.total) || 0), 0)
   const compras          = ventas // alias para no romper referencias en el JSX
 
   return (
@@ -352,7 +367,7 @@ function DetallePanel({ cliente, estadoAcceso, onAccesoEnviado, onClose, onEdit,
         >
           <div style={{ background: 'var(--surface)', borderRadius: 'var(--radius-sm)', padding: '12px 14px' }}>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>COMPRAS</div>
-            <div style={{ fontSize: 22, fontWeight: 700 }}>{ventasActivas.length}</div>
+            <div style={{ fontSize: 22, fontWeight: 700 }}>{ventasActivas.length + pedidos.length}</div>
           </div>
           <div style={{ background: 'var(--surface)', borderRadius: 'var(--radius-sm)', padding: '12px 14px' }}>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>TOTAL COMPRADO</div>
@@ -381,12 +396,35 @@ function DetallePanel({ cliente, estadoAcceso, onAccesoEnviado, onClose, onEdit,
           </div>
           {loading ? (
             <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 24 }}>Cargando…</div>
-          ) : ventas.length === 0 ? (
+          ) : ventas.length === 0 && pedidos.length === 0 ? (
             <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 24, fontSize: 14 }}>
-                            Sin ventas registradas para este cliente
+              Sin compras registradas para este cliente
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {pedidos.map((p) => {
+                const est = ESTADOS_PEDIDO[p.estado] ?? ESTADOS_PEDIDO.aceptado
+                return (
+                  <div key={p.id}
+                    onClick={() => navigate(`/pedidos?abrir=${p.id}`)}
+                    style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px 14px', background: 'var(--surface)', cursor: 'pointer', transition: 'border-color 0.12s' }}
+                    onMouseEnter={e => e.currentTarget.style.borderColor = 'var(--primary)'}
+                    onMouseLeave={e => e.currentTarget.style.borderColor = 'var(--border)'}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span style={{ fontWeight: 700, fontSize: 13 }}>Pedido {p.codigo || `#${p.numero}`}</span>
+                        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{fmtDate(String(p.created_at).slice(0, 10))}</span>
+                      </div>
+                      <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--primary)' }}>{fmt(p.total)}</span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 7px', borderRadius: 'var(--radius-sm)', background: est.bg, color: est.color }}>{est.label}</span>
+                      {Number(p.saldo) > 0 && <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Falta cobrar {fmt(p.saldo)}</span>}
+                    </div>
+                  </div>
+                )
+              })}
               {ventas.map((v) => {
                 const comp = COMPROBANTES[v.comprobante] ?? { label: 'Ticket', color: '#6366f1' }
                 const est  = ESTADO_VENTA[v.estado]     ?? ESTADO_VENTA.pendiente
@@ -543,7 +581,16 @@ export default function Clientes() {
     setLoading(false)
     // Para ordenar y encontrar: cuántas compras tiene y cuándo fue la última
     const { data: vs } = await supabase.from('ventas').select('cliente_id, fecha, total, estado').not('cliente_id', 'is', null).neq('estado', 'anulado').limit(10000)
+    const { data: ps } = await supabase.from('pedidos').select('cliente_id, created_at, total').not('cliente_id', 'is', null).in('estado', PEDIDO_ES_COMPRA).limit(10000)
     const m = new Map()
+    for (const p of ps ?? []) {
+      const r = m.get(p.cliente_id) ?? { compras: 0, ultima: null, total: 0 }
+      const fecha = String(p.created_at).slice(0, 10)
+      r.compras++
+      r.total += Number(p.total) || 0
+      if (!r.ultima || fecha > r.ultima) r.ultima = fecha
+      m.set(p.cliente_id, r)
+    }
     for (const v of vs ?? []) {
       const r = m.get(v.cliente_id) ?? { compras: 0, ultima: null, total: 0 }
       r.compras++
