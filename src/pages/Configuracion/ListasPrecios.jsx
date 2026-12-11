@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
+import { useAuth } from '../../lib/AuthContext'
 import { fmtMoney } from '../../lib/format'
 import { resyncProductosPorLista } from '../../lib/recalcularCC'
 import { recalcularPedidosAbiertos } from '../../lib/pedidos'
@@ -24,6 +25,7 @@ const SUGERENCIAS = [
 ]
 
 export default function ListasPrecios() {
+  const { orgId } = useAuth()
   const [items, setItems] = useState([])
   const [editing, setEditing] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -95,10 +97,12 @@ export default function ListasPrecios() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {items.map((l) => {
             const campos = l.campos_extra || []
+            const compartida = orgId && l.org_id !== orgId   // la comparte el Principal: se usa, no se edita
             return (
               <div key={l.id} style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '12px 16px', background: 'var(--bg-card)', display: 'flex', alignItems: 'center', gap: 16 }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <strong style={{ fontSize: 15 }}>{l.nombre}</strong>
+                  {compartida && <span style={{ marginLeft: 8, fontSize: 11, color: 'var(--text-muted)' }}>Compartida · solo lectura</span>}
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
                     <span style={{ fontSize: 12, padding: '2px 8px', borderRadius: 'var(--radius-sm)', background: Number(l.adicional) >= 0 ? '#f0fdf4' : '#fef2f2', color: Number(l.adicional) >= 0 ? '#166534' : '#991b1b' }}>
                       {Number(l.adicional) >= 0 ? '+' : ''}{l.adicional}% base
@@ -115,10 +119,10 @@ export default function ListasPrecios() {
                     )}
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                {!compartida && <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
                   <button className="btn btn-sm btn-ghost" onClick={() => setEditing(l)}>Editar</button>
                   <button className="btn btn-sm btn-ghost" onClick={() => handleDelete(l.id)} style={{ color: 'var(--danger)' }}>Eliminar</button>
-                </div>
+                </div>}
               </div>
             )
           })}

@@ -85,14 +85,8 @@ serve(async (req) => {
         return json({ error: negErr.message }, 400)
       }
 
-      // Listas de precios de arranque: copia de las del principal (las edita después).
-      // Categorías: ninguna — el principal se las activa desde la pantalla Negocios.
-      const { data: listas } = await admin.from('listas_precios').select('*').eq('org_id', callerOrgId)
-      if (listas?.length) {
-        await admin.from('listas_precios').insert(
-          listas.map(({ id: _id, created_at: _c, org_id: _o, ...l }) => ({ ...l, org_id: user_id }))
-        )
-      }
+      // Arranca sin categorías ni listas de precios: el principal decide desde la pantalla Negocios
+      // qué categorías se le activan y qué listas suyas puede ver (tabla listas_acceso).
       return json({ ok: true, org_id: user_id, user_id })
     }
 

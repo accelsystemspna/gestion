@@ -33,6 +33,8 @@ export default function Negocios() {
   const [perfiles, setPerfiles]   = useState([])
   const [categorias, setCategorias] = useState([])
   const [accesos, setAccesos]     = useState([])
+  const [listas, setListas]       = useState([])
+  const [listasAcc, setListasAcc] = useState([])
   const [loading, setLoading]     = useState(true)
   const [form, setForm]           = useState(blankNeg)
   const [saving, setSaving]       = useState(false)
@@ -42,16 +44,20 @@ export default function Negocios() {
   const [userError, setUserError] = useState(null)
 
   const load = async () => {
-    const [n, p, c, a] = await Promise.all([
+    const [n, p, c, a, l, la] = await Promise.all([
       supabase.from('negocios').select('*').order('created_at'),
       supabase.from('profiles').select('id, nombre, email, rol, org_id').order('created_at'),
       supabase.from('categorias').select('id, nombre, sku_prefijo').eq('org_id', orgId).order('nombre'),
       supabase.from('categorias_acceso').select('categoria_id, org_id, comparte_stock'),
+      supabase.from('listas_precios').select('id, nombre').eq('org_id', orgId).order('nombre'),
+      supabase.from('listas_acceso').select('lista_id, org_id'),
     ])
     setNegocios((n.data || []).filter((x) => x.org_id !== orgId))
     setPerfiles(p.data || [])
     setCategorias(c.data || [])
     setAccesos(a.data || [])
+    setListas(l.data || [])
+    setListasAcc(la.data || [])
     setLoading(false)
   }
   useEffect(() => { if (orgId) load() }, [orgId])
@@ -82,6 +88,25 @@ export default function Negocios() {
     setAccesos((prev) => activo
       ? prev.filter((a) => !(a.org_id === orgNeg && a.categoria_id === catId))
       : [...prev, { org_id: orgNeg, categoria_id: catId, comparte_stock: false }])
+  }
+
+  const veLista = (orgNeg, listaId) => listasAcc.some((a) => a.org_id === orgNeg && a.lista_id === listaId)
+
+  const toggleLista = async (orgNeg, listaId) => {
+    const activa = veLista(orgNeg, listaId)
+    const { error: err } = activa
+      ? await supabase.from('listas_acceso').delete().eq('org_id', orgNeg).eq('lista_id', listaId)
+      : await supabase.from('listas_acceso').insert({ org_id: orgNeg, lista_id: listaId })
+    if (err) return alert('Error: ' + err.message)
+    setListasAcc((prev) => activa
+      ? prev.filter((a) => !(a.org_id === orgNeg && a.lista_id === listaId))
+      : [...prev, { org_id: orgNeg, lista_id: listaId }])
+  }
+
+  const ocultarTodasLasListas = async (orgNeg) => {
+    const { error: err } = await supabase.from('listas_acceso').delete().eq('org_id', orgNeg)
+    if (err) return alert('Error: ' + err.message)
+    setListasAcc((prev) => prev.filter((a) => a.org_id !== orgNeg))
   }
 
   const toggleStock = async (orgNeg, catId) => {
@@ -162,6 +187,7 @@ export default function Negocios() {
         const masters = equipo.filter((p) => p.rol === 'master')
         const open = abierto === neg.org_id
         const cantCats = accesos.filter((a) => a.org_id === neg.org_id).length
+        const cantListas = listasAcc.filter((a) => a.org_id === neg.org_id).length
         return (
           <div key={neg.org_id} style={{ ...card, padding: 0 }}>
             <div onClick={() => { setAbierto(open ? null : neg.org_id); setUserError(null) }}
@@ -171,7 +197,7 @@ export default function Negocios() {
                   {neg.nombre}
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  Master: {masters.map((m) => m.nombre).join(', ') || '—'} · {equipo.length} {equipo.length === 1 ? 'usuario' : 'usuarios'} · {cantCats} {cantCats === 1 ? 'categoría activada' : 'categorías activadas'}
+                  Master: {masters.map((m) => m.nombre).join(', ') || '—'} · {equipo.length} {equipo.length === 1 ? 'usuario' : 'usuarios'} · {cantCats} {cantCats === 1 ? 'categoría activada' : 'categorías activadas'} · {cantListas === 0 ? 'no ve tus listas de precios' : `ve ${cantListas} ${cantListas === 1 ? 'lista' : 'listas'} de precios tuyas`}
                 </div>
               </div>
               <span style={{ color: 'var(--text-muted)' }}>{open ? '▲' : '▼'}</span>
@@ -202,6 +228,24 @@ export default function Negocios() {
                     )
                   })}
                   {categorias.length === 0 && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>No tenés categorías para compartir.</span>}
+                </div>
+
+                <h4 style={{ margin: '18px 0 8px', fontSize: 13 }}>Listas de precios que puede ver</h4>
+                <p style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--text-muted)' }}>
+                  Las que marques las ve y las puede usar para vender, sin editarlas. Si no marcás ninguna, no ve ninguna de tus listas. Las listas que cree por su cuenta son solo de este negocio.
+                </p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13, padding: '6px 10px', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
+                    <input type="radio" checked={cantListas === 0} onChange={() => ocultarTodasLasListas(neg.org_id)} />
+                    No ve ninguna de mis listas
+                  </label>
+                  {listas.map((l) => (
+                    <label key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13, padding: '6px 10px', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
+                      <input type="checkbox" checked={veLista(neg.org_id, l.id)} onChange={() => toggleLista(neg.org_id, l.id)} />
+                      {l.nombre}
+                    </label>
+                  ))}
+                  {listas.length === 0 && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>No tenés listas de precios para compartir.</span>}
                 </div>
 
                 <h4 style={{ margin: '18px 0 8px', fontSize: 13 }}>Usuarios</h4>
