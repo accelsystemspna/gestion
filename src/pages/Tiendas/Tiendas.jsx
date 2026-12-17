@@ -15,12 +15,8 @@ import {
   cambiarEstadoWeb, cargarItemsDeVentas, cargarItemsPedidos, estadisticasClientes, guardarComoCliente,
   eliminarPedidosCancelados, ESTADOS_PRODUCCION, resumenProduccion,
 } from '../../lib/pedidosWeb'
-
-const TIPOS = {
-  woocommerce:  { label: 'WooCommerce',   color: '#7c3aed', bg: 'rgba(124,58,237,0.12)', sigla: 'WC' },
-  mercadolibre: { label: 'Mercado Libre', color: '#d97706', bg: 'rgba(217,119,6,0.12)',  sigla: 'ML' },
-  mayorista:    { label: 'Mayorista',     color: '#0f766e', bg: 'rgba(15,118,110,0.12)', sigla: 'MY' },
-}
+import TiendaLogo from '../../components/TiendaLogo'
+import { TIPOS_TIENDA, ORDEN_TIPOS } from '../../lib/tiendas'
 
 const FORMA_LABEL = {
   efectivo: 'Efectivo', debito: 'Débito', credito: 'Crédito',
@@ -671,50 +667,67 @@ export default function Tiendas() {
         <div style={{ padding: 30, textAlign: 'center', color: 'var(--text-muted)' }}>Cargando...</div>
       ) : (
         <>
-          {/* Selector de tienda */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 10, marginBottom: 18 }}>
-            {[{ id: 'todas', nombre: 'Todas las tiendas', tipo: null }, ...tiendasActivas].map(t => {
+          {/* Selector de tienda: "Todas" y después agrupadas por tipo (web, portal, Mercado Libre) */}
+          {(() => {
+            const tarjeta = (t) => {
               // "Todas" suma solo lo de las tiendas que se muestran (no los pedidos de tiendas inactivas).
               const lista = t.id === 'todas' ? ventas.filter(v => !tiendas.some(x => x.activa === false && perteneceATienda(v, x))) : ventas.filter(v => perteneceATienda(v, t))
               const r = resumen(lista)
               const activa = selActual === String(t.id)
               const avisoPortal = tiendaPortalAviso && t.id === tiendaPortalAviso.id && pendientesPortal > 0
-              const tipo = TIPOS[t.tipo]
-              const sinPedidos = false
+              const tipo = TIPOS_TIENDA[t.tipo]
               return (
                 <div key={t.id} onClick={() => { setSel(String(t.id)); setFiltro('todos'); setTab('pedidos') }}
                   style={{
                     cursor: 'pointer', padding: '12px 14px', borderRadius: 'var(--radius-sm)', background: 'var(--surface)',
                     border: `2px solid ${activa ? 'var(--primary)' : 'var(--border)'}`,
-                    opacity: t.activa === false ? 0.55 : 1,
+                    borderLeft: `5px solid ${tipo ? tipo.color : activa ? 'var(--primary)' : 'var(--border)'}`,
+                    flex: '1 1 230px', maxWidth: 360, minWidth: 0,
                   }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
-                    <strong style={{ fontSize: 14 }}>{t.nombre}</strong>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+                    {t.id !== 'todas' && <TiendaLogo tienda={t} size={34} />}
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <strong style={{ fontSize: 14, display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.nombre}</strong>
+                      {tipo && <div style={{ fontSize: 11, color: tipo.color, fontWeight: 600 }}>{tipo.label}</div>}
+                    </div>
                     {r.pendientes > 0 && (
                       <span title={`${r.pendientes} venta${r.pendientes !== 1 ? 's' : ''} pendiente${r.pendientes !== 1 ? 's' : ''}`}
-                        style={{ marginLeft: 'auto', background: '#dc2626', color: '#fff', borderRadius: 'var(--radius-sm)', minWidth: 22, height: 22, padding: '0 7px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700 }}>
+                        style={{ background: '#dc2626', color: '#fff', borderRadius: 'var(--radius-sm)', minWidth: 22, height: 22, padding: '0 7px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700 }}>
                         {r.pendientes}
                       </span>
                     )}
-                    {tipo && <Badge color={tipo.color} bg={tipo.bg}>{tipo.sigla}</Badge>}
-                    {avisoPortal && <Badge color="#fff" bg="#dc2626">{pendientesPortal} por aprobar</Badge>}
                   </div>
-                  {sinPedidos ? (
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Esta plataforma todavía no envía pedidos al programa.</div>
-                  ) : (
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
-                      <div>{r.pedidosMes} pedido{r.pedidosMes !== 1 ? 's' : ''} este mes · {fmtMoney(r.factMes)}</div>
-                      <div style={{ color: r.pendientes ? '#b45309' : 'var(--text-muted)', fontWeight: r.pendientes ? 700 : 400 }}>
-                        {r.pendientes
-                          ? [r.esperando ? `${r.esperando} esperando pago` : '', (r.enPrep + r.listos) ? `${r.enPrep + r.listos} por preparar o despachar` : ''].filter(Boolean).join(' · ')
-                          : 'Todo al día'}
-                      </div>
+                  {avisoPortal && <div style={{ marginBottom: 4 }}><Badge color="#fff" bg="#dc2626">{pendientesPortal} por aprobar</Badge></div>}
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+                    <div>{r.pedidosMes} pedido{r.pedidosMes !== 1 ? 's' : ''} este mes · {fmtMoney(r.factMes)}</div>
+                    <div style={{ color: r.pendientes ? '#b45309' : 'var(--text-muted)', fontWeight: r.pendientes ? 700 : 400 }}>
+                      {r.pendientes
+                        ? [r.esperando ? `${r.esperando} esperando pago` : '', (r.enPrep + r.listos) ? `${r.enPrep + r.listos} por preparar o despachar` : ''].filter(Boolean).join(' · ')
+                        : 'Todo al día'}
                     </div>
-                  )}
+                  </div>
                 </div>
               )
-            })}
-          </div>
+            }
+            const grupos = ORDEN_TIPOS.map(tp => ({ tp, lista: tiendasActivas.filter(t => t.tipo === tp) })).filter(g => g.lista.length)
+            const otras = tiendasActivas.filter(t => !ORDEN_TIPOS.includes(t.tipo))
+            if (otras.length) grupos.push({ tp: 'otras', lista: otras })
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 18 }}>
+                <div style={{ display: 'flex' }}>{tarjeta({ id: 'todas', nombre: 'Todas las tiendas', tipo: null })}</div>
+                <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                  {grupos.map(g => (
+                    <div key={g.tp} style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: `${g.lista.length} 1 ${g.lista.length * 240}px`, minWidth: 0 }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: TIPOS_TIENDA[g.tp]?.color ?? 'var(--text-muted)' }}>
+                        {TIPOS_TIENDA[g.tp]?.grupo ?? 'Otras'}
+                      </div>
+                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>{g.lista.map(tarjeta)}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )
+          })()}
 
           {/* KPIs */}
           {tab !== 'woo' && tab !== 'portal' && tab !== 'ml' && <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
@@ -796,6 +809,7 @@ export default function Tiendas() {
                     }}>
                       <div style={{ flex: '1 1 220px', minWidth: 0 }}>
                         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                          {t && <TiendaLogo tienda={t} size={22} />}
                           <strong style={{ fontSize: 14 }}>{v.cliente_nombre || 'Consumidor Final'}</strong>
                           <Badge color={est.color} bg={est.bg}>{est.label}</Badge>
                         </div>

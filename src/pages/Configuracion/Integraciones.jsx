@@ -5,6 +5,7 @@ import { syncManyToWoo, conCategoriasWeb } from '../../lib/wooSync'
 import { syncMayorista } from '../../lib/mayoristaSync'
 import ImagenesCompartidas from './ImagenesCompartidas'
 import MercadoLibreCard from './MercadoLibreCard'
+import TiendaLogo from '../../components/TiendaLogo'
 
 // ─── Helpers de UI ───────────────────────────────────────────────────────────
 
@@ -189,16 +190,8 @@ export default function Integraciones() {
                 background: 'var(--bg-card)', display: 'flex', alignItems: 'center', gap: 16,
                 opacity: t.activa ? 1 : 0.55,
               }}>
-                {/* Ícono tipo */}
-                <div style={{
-                  width: 44, height: 44, borderRadius: 'var(--radius-sm)', flexShrink: 0,
-                  background: TIPOS[t.tipo]?.bg || '#f1f5f9',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 13, fontWeight: 800, color: TIPOS[t.tipo]?.color || '#64748b',
-                  border: `1px solid ${TIPOS[t.tipo]?.color || '#64748b'}33`,
-                }}>
-                  {TIPOS[t.tipo]?.sigla || '?'}
-                </div>
+                {/* Logo (tocalo para cargar o cambiar la imagen) o ícono del tipo */}
+                <TiendaLogo tienda={t} size={44} editable onCambio={(url) => setTiendas((ts) => ts.map((x) => x.id === t.id ? { ...x, logo_url: url } : x))} />
 
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
