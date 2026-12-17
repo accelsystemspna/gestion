@@ -17,7 +17,7 @@ const detallePago = (v) => `Pago a cuenta de la venta ${nroVenta(v?.numero)}`
  * Cuenta corriente de un cliente: lo que debe, los pagos a cuenta (entregas parciales) y su factura.
  * Un pago se reparte entre las ventas pendientes, de la más vieja a la más nueva (o a una elegida).
  */
-export default function CuentaCorriente({ cliente, onCambio }) {
+export default function CuentaCorriente({ cliente, onCambio, version }) {
   const { orgId } = useAuth()
   const [ventas, setVentas] = useState(null)     // ventas en cta. cte. (todas, para nombrar los pagos)
   const [pagos, setPagos] = useState([])
@@ -31,15 +31,17 @@ export default function CuentaCorriente({ cliente, onCambio }) {
   const [ocupado, setOcupado] = useState(null)
   const [msg, setMsg] = useState(null)
   const [recien, setRecien] = useState(null)      // grupo del pago recién cargado
+  const [saldoFavor, setSaldoFavor] = useState(0)  // lo que tiene a favor (se puede usar para pagar)
 
   const cargar = useCallback(async () => {
-    const [{ data: vs, error: e1 }, { data: ps, error: e2 }, { data: a }, { data: b }, { data: c }] = await Promise.all([
+    const [{ data: vs, error: e1 }, { data: ps, error: e2 }, { data: a }, { data: b }, { data: c }, { data: sf }] = await Promise.all([
       supabase.from('ventas').select('id, numero, fecha, total, cobrado_cc, estado, factura_emitida')
         .eq('cliente_id', cliente.id).eq('forma_pago', 'cuenta_corriente').order('fecha').order('numero'),
       supabase.from('cc_pagos').select('*').eq('cliente_id', cliente.id).order('fecha', { ascending: false }).order('created_at', { ascending: false }),
       supabase.from('arca_config').select('user_id, cuit, punto_venta, razon_social, domicilio, iibb, inicio_actividades, modo').eq('user_id', orgId).maybeSingle(),
       supabase.from('branding').select('*').eq('user_id', orgId).maybeSingle(),
       supabase.from('clientes').select('id, nombre, telefono, cuit, cuit_tipo, condicion_iva').eq('id', cliente.id).maybeSingle(),
+      supabase.from('cliente_saldos').select('importe').eq('cliente_id', cliente.id),
     ])
     if (e1 || e2) { setFalta(true); return }
     const ids = [...new Set((ps ?? []).map((p) => p.factura_id).filter(Boolean))]
@@ -51,7 +53,9 @@ export default function CuentaCorriente({ cliente, onCambio }) {
     setArca(a ?? null)
     setBranding(b ?? {})
     setFicha(c ?? cliente)
-  }, [cliente, orgId])
+    setSaldoFavor(redondear((sf ?? []).reduce((t, m) => t + Number(m.importe), 0)))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cliente, orgId, version])
   useEffect(() => { cargar() }, [cargar])
 
   if (falta) return <div style={{ fontSize: 12, color: '#92400e' }}>Para cargar pagos a cuenta falta correr supabase_cc_pagos.sql en Supabase.</div>
@@ -75,16 +79,28 @@ export default function CuentaCorriente({ cliente, onCambio }) {
   const ficharec = receptorDeCliente(ficha)
 
   // ── Registrar pago ─────────────────────────────────────────────────────────
-  const abrir = () => { setForm({ importe: '', forma: 'Transferencia', fecha: hoy(), venta: '' }); setMsg(null); setRecien(null) }
-  const tope = form?.venta ? faltaDe(ventaDe[form.venta] ?? {}) : deuda
+  const abrir = (conSaldo = false) => {
+    setForm({ importe: conSaldo ? String(redondear(Math.min(saldoFavor, deuda))) : '', forma: conSaldo ? 'Saldo a favor' : 'Transferencia', fecha: hoy(), venta: '' })
+    setMsg(null); setRecien(null)
+  }
+  const usaSaldo = form?.forma === 'Saldo a favor'
+  const topeDeuda = form?.venta ? faltaDe(ventaDe[form.venta] ?? {}) : deuda
+  const tope = usaSaldo ? redondear(Math.min(topeDeuda, saldoFavor)) : topeDeuda
   const guardar = async () => {
     const importe = redondear(form.importe)
     if (importe <= 0) return setMsg({ tipo: 'error', texto: 'Escribí un importe mayor a cero.' })
-    if (importe > tope) return setMsg({ tipo: 'error', texto: `No puede superar lo que debe (${fmtMoney(tope)}). Lo que sobre cargalo como saldo a favor.` })
+    if (importe > tope) {
+      return setMsg({ tipo: 'error', texto: usaSaldo && importe > saldoFavor
+        ? `No puede superar el saldo a favor (${fmtMoney(saldoFavor)}).`
+        : `No puede superar lo que debe (${fmtMoney(topeDeuda)}). Lo que sobre cargalo como saldo a favor.` })
+    }
     setOcupado('pago'); setMsg(null)
-    const { data, error } = await supabase.rpc('registrar_pago_cc', {
-      p_cliente: cliente.id, p_importe: importe, p_fecha: form.fecha, p_forma: form.forma, p_venta: form.venta ? Number(form.venta) : null,
-    })
+    // Con saldo a favor: registra el pago y descuenta el saldo en un solo paso.
+    const { data, error } = usaSaldo
+      ? await supabase.rpc('aplicar_saldo_cc', { p_cliente: cliente.id, p_importe: importe, p_fecha: form.fecha, p_venta: form.venta ? Number(form.venta) : null })
+      : await supabase.rpc('registrar_pago_cc', {
+        p_cliente: cliente.id, p_importe: importe, p_fecha: form.fecha, p_forma: form.forma, p_venta: form.venta ? Number(form.venta) : null,
+      })
     setOcupado(null)
     if (error) return setMsg({ tipo: 'error', texto: 'No se pudo guardar el pago: ' + error.message })
     setForm(null)
@@ -96,7 +112,8 @@ export default function CuentaCorriente({ cliente, onCambio }) {
 
   const anular = async (g) => {
     const total = redondear(g.partes.reduce((a, p) => a + Number(p.importe), 0))
-    if (!window.confirm(`¿Anular el pago de ${fmtMoney(total)} del ${fmtFecha(g.fecha)}? Vuelve a quedar como deuda.`)) return
+    const conSaldo = g.forma === 'Saldo a favor'
+    if (!window.confirm(`¿Anular el pago de ${fmtMoney(total)} del ${fmtFecha(g.fecha)}? Vuelve a quedar como deuda${conSaldo ? ' y el saldo a favor vuelve al cliente' : ''}.`)) return
     setOcupado('anular-' + g.grupo); setMsg(null)
     const { error } = await supabase.rpc('anular_pago_cc', { p_grupo: g.grupo })
     setOcupado(null)
@@ -157,8 +174,18 @@ export default function CuentaCorriente({ cliente, onCambio }) {
           <div style={lbl}>Debe</div>
           <span style={{ fontSize: 22, fontWeight: 700, color: deuda > 0 ? '#b45309' : '#15803d' }}>{deuda > 0 ? fmtMoney(deuda) : 'Al día'}</span>
         </div>
-        {!form && deuda > 0 && <button className="btn btn-sm btn-primary" onClick={abrir} disabled={!!ocupado}>Registrar pago</button>}
+        {!form && deuda > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            {saldoFavor > 0 && <button className="btn btn-sm" onClick={() => abrir(true)} disabled={!!ocupado}>Pagar con saldo a favor</button>}
+            <button className="btn btn-sm btn-primary" onClick={() => abrir()} disabled={!!ocupado}>Registrar pago</button>
+          </div>
+        )}
       </div>
+      {!form && deuda > 0 && saldoFavor > 0 && (
+        <div style={{ fontSize: 12, color: '#15803d' }}>
+          Tiene {fmtMoney(saldoFavor)} de saldo a favor: con "Pagar con saldo a favor" se descuenta de lo que debe.
+        </div>
+      )}
 
       {pendientes.length > 0 && (
         <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', overflow: 'hidden' }}>
@@ -180,10 +207,11 @@ export default function CuentaCorriente({ cliente, onCambio }) {
 
       {form && (
         <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div style={{ fontWeight: 600, fontSize: 13 }}>Registrar pago a cuenta</div>
+          <div style={{ fontWeight: 600, fontSize: 13 }}>{usaSaldo ? 'Pagar con saldo a favor' : 'Registrar pago a cuenta'}</div>
+          {usaSaldo && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Tiene {fmtMoney(saldoFavor)} a favor y debe {fmtMoney(deuda)}. Lo que pongas acá se descuenta de los dos.</div>}
           <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 0.8fr) minmax(0, 1.1fr) minmax(0, 1.1fr)', gap: 8 }}>
             <label><div style={lbl}>Importe ($)</div><input className="input" type="number" min={0} autoFocus value={form.importe} onChange={(e) => setForm((f) => ({ ...f, importe: e.target.value }))} /></label>
-            <label><div style={lbl}>Forma</div><select className="select" value={form.forma} onChange={(e) => setForm((f) => ({ ...f, forma: e.target.value }))}>{FORMAS_COBRO.map((x) => <option key={x}>{x}</option>)}</select></label>
+            <label><div style={lbl}>Forma</div><select className="select" value={form.forma} onChange={(e) => setForm((f) => ({ ...f, forma: e.target.value }))}>{FORMAS_COBRO.map((x) => <option key={x}>{x}</option>)}{saldoFavor > 0 && <option>Saldo a favor</option>}</select></label>
             <label><div style={lbl}>Fecha</div><input className="input" type="date" value={form.fecha} onChange={(e) => setForm((f) => ({ ...f, fecha: e.target.value }))} /></label>
           </div>
           {pendientes.length > 1 && (
@@ -195,7 +223,10 @@ export default function CuentaCorriente({ cliente, onCambio }) {
             </label>
           )}
           {redondear(form.importe) > 0 && redondear(form.importe) <= tope && (
-            <div style={{ fontSize: 13 }}>Después de este pago queda debiendo <strong>{fmtMoney(redondear(deuda - redondear(form.importe)))}</strong>.</div>
+            <div style={{ fontSize: 13 }}>
+              Después de este pago queda debiendo <strong>{fmtMoney(redondear(deuda - redondear(form.importe)))}</strong>
+              {usaSaldo && <> y le quedan <strong>{fmtMoney(redondear(saldoFavor - redondear(form.importe)))}</strong> a favor</>}.
+            </div>
           )}
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
             <button className="btn btn-sm" onClick={() => { setForm(null); setMsg(null) }} disabled={!!ocupado}>Cancelar</button>

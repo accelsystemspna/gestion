@@ -91,6 +91,7 @@ function DetallePanel({ cliente, estadoAcceso, onAccesoEnviado, onClose, onEdit,
   const navigate = useNavigate()
   const [ventas,         setVentas]         = useState([])
   const [pedidos,        setPedidos]        = useState([])
+  const [version,        setVersion]        = useState(0)   // cuenta corriente y saldo a favor se refrescan entre sí
   const [loading,        setLoading]        = useState(true)
   const [ventaDetalleId, setVentaDetalleId] = useState(null)
   const [recalculating,  setRecalculating]  = useState(false)
@@ -379,14 +380,14 @@ function DetallePanel({ cliente, estadoAcceso, onAccesoEnviado, onClose, onEdit,
         {ventas.some(v => v.forma_pago === 'cuenta_corriente') && (
           <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--border)' }}>
             <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8, color: 'var(--text-muted)' }}>CUENTA CORRIENTE</div>
-            <CuentaCorriente cliente={cliente} onCambio={loadVentas} />
+            <CuentaCorriente cliente={cliente} version={version} onCambio={() => { loadVentas(); setVersion((n) => n + 1); onSaldo?.() }} />
           </div>
         )}
 
         {/* saldo a favor */}
         <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--border)' }}>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8, color: 'var(--text-muted)' }}>SALDO A FAVOR</div>
-          <SaldoAFavor cliente={cliente} onCambio={onSaldo} />
+          <SaldoAFavor cliente={cliente} version={version} onCambio={() => { setVersion((n) => n + 1); onSaldo?.() }} />
         </div>
 
         {/* historial */}

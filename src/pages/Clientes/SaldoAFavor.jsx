@@ -8,7 +8,7 @@ const hoy = () => new Date().toLocaleDateString('en-CA')
 const fmtFecha = (d) => new Date(String(d).slice(0, 10) + 'T12:00:00').toLocaleDateString('es-AR')
 
 /** Saldo a favor de un cliente: lo que tiene para usar, con cada carga y cada uso con su motivo. */
-export default function SaldoAFavor({ cliente, onCambio }) {
+export default function SaldoAFavor({ cliente, onCambio, version }) {
   const { orgId } = useAuth()
   const [movs, setMovs] = useState(null)
   const [falta, setFalta] = useState(false)
@@ -20,7 +20,8 @@ export default function SaldoAFavor({ cliente, onCambio }) {
     const { data, error: e } = await supabase.from('cliente_saldos').select('*').eq('cliente_id', cliente.id).order('fecha', { ascending: false }).order('created_at', { ascending: false })
     if (e) { setFalta(true); return }
     setMovs(data ?? [])
-  }, [cliente.id])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cliente.id, version])
   useEffect(() => { cargar() }, [cargar])
 
   if (falta) return <div style={{ fontSize: 12, color: '#92400e' }}>Para usar el saldo a favor falta correr supabase_saldo_a_favor.sql en Supabase.</div>
