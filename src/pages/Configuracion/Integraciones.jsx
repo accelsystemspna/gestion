@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../lib/AuthContext'
-import { syncManyToWoo, conCategoriasWeb } from '../../lib/wooSync'
+import { syncManyToWoo, conCategoriasWeb, publicaEnTienda, despublicarEnTiendas } from '../../lib/wooSync'
+
+// Columnas de producto que hacen falta para publicar en la web
+const COLS_SYNC = 'id, categoria_id, subcategoria_id, sku, nombre, descripcion, costo_base, imagen_url, imagen_web_url, imagenes_web, video_url, usar_imagenes_compartidas, activo, seo_titulo, seo_descripcion, peso_kg, paquete_largo, paquete_ancho, paquete_alto, tiendas_ids, tiendas_excluidas, categorias_web_ids, promo_activa, promo_tipo, promo_valor, promo_lleva, promo_paga, promo_canal, promo_fecha_desde, promo_fecha_hasta'
 import { syncMayorista } from '../../lib/mayoristaSync'
 import ImagenesCompartidas from './ImagenesCompartidas'
 import MercadoLibreCard from './MercadoLibreCard'
@@ -100,7 +103,7 @@ export default function Integraciones() {
     }
     // Solo se manda la columna nueva para el mayorista, así las demás tiendas se
     // siguen guardando aunque todavía no se haya corrido supabase_mayorista.sql.
-    if (form.tipo === 'mayorista') payload.subcategorias_ids = form.subcategorias_ids || []
+    if (form.tipo === 'mayorista' || form.tipo === 'woocommerce') payload.subcategorias_ids = form.subcategorias_ids || []
     const res = form.id
       ? await supabase.from('tiendas').update(payload).eq('id', form.id)
       : await supabase.from('tiendas').insert({ ...payload, user_id: orgId })
@@ -113,11 +116,39 @@ export default function Integraciones() {
     load()
     // Si cambió la selección de subcategorías o la lista de precios, se re-envía todo.
     if (form.tipo === 'mayorista' && form.activa) syncMayorista().catch(() => {})
+    // Tienda web: si cambiaron las subcategorías (o la lista), se publican las altas y se despublican las bajas.
+    if (form.tipo === 'woocommerce' && form.id) {
+      const vieja = tiendas.find((t) => t.id === form.id)
+      const nueva = { ...vieja, ...payload, id: form.id }
+      const cambio = JSON.stringify((vieja?.subcategorias_ids || []).map(String).sort()) !== JSON.stringify((payload.subcategorias_ids || []).map(String).sort())
+      if (vieja && cambio && nueva.activa) aplicarSubcategoriasWeb(vieja, nueva)
+    }
   }
 
   const toggleActiva = async (tienda) => {
     await supabase.from('tiendas').update({ activa: !tienda.activa }).eq('id', tienda.id)
     load()
+  }
+
+  // Altas y bajas en la web después de cambiar las subcategorías de una tienda
+  const aplicarSubcategoriasWeb = async (vieja, nueva) => {
+    setSyncingId(nueva.id)
+    try {
+      const [{ data: productos }, { data: subs }] = await Promise.all([
+        supabase.from('productos').select(COLS_SYNC),
+        supabase.from('subcategorias').select('id, nombre'),
+      ])
+      const todos = productos || []
+      const bajas = todos.filter((p) => publicaEnTienda(p, vieja) && !publicaEnTienda(p, nueva))
+      for (const p of bajas) await despublicarEnTiendas(p.sku, [nueva])
+      const altas = todos.filter((p) => publicaEnTienda(p, nueva)).map((p) => conCategoriasWeb(p, subs || []))
+      const res = await syncManyToWoo(altas, { tiendas: [nueva], listas })
+      setSyncMsg((m) => ({ ...m, [nueva.id]: `${res.sincronizados}/${res.total} producto(s) publicados${bajas.length ? ` · ${bajas.length} despublicado(s)` : ''}` }))
+    } catch (err) {
+      setSyncMsg((m) => ({ ...m, [nueva.id]: 'Error al sincronizar: ' + err.message }))
+    } finally {
+      setSyncingId(null)
+    }
   }
 
   const handleSync = async (tienda) => {
@@ -137,11 +168,11 @@ export default function Integraciones() {
       const [{ data: productos }, { data: subcategorias }] = await Promise.all([
         supabase
           .from('productos')
-          .select('id, categoria_id, sku, nombre, costo_base, imagen_url, imagen_web_url, imagenes_web, video_url, usar_imagenes_compartidas, activo, seo_titulo, seo_descripcion, peso_kg, paquete_largo, paquete_ancho, paquete_alto, tiendas_ids, categorias_web_ids, promo_activa, promo_tipo, promo_valor, promo_lleva, promo_paga, promo_canal, promo_fecha_desde, promo_fecha_hasta'),
+          .select(COLS_SYNC),
         supabase.from('subcategorias').select('id, nombre'),
       ])
       const propios = (productos || [])
-        .filter((p) => (p.tiendas_ids || []).map(String).includes(String(tienda.id)))
+        .filter((p) => publicaEnTienda(p, tienda))
         .map((p) => conCategoriasWeb(p, subcategorias || []))
       const res = await syncManyToWoo(propios, { tiendas: [tienda], listas })
       setSyncMsg((m) => ({ ...m, [tienda.id]: `${res.sincronizados}/${res.total} producto(s) sincronizados` }))
@@ -181,9 +212,9 @@ export default function Integraciones() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {tiendas.map((t) => {
             const lista = listas.find((l) => l.id === t.lista_id)
-            const cats  = t.tipo === 'mayorista'
+            const cats  = (t.tipo === 'mayorista' || t.tipo === 'woocommerce')
               ? (t.subcategorias_ids || []).map((id) => subcategorias.find((c) => String(c.id) === String(id))?.nombre).filter(Boolean)
-              : (t.categorias_ids || []).map((id) => categorias.find((c) => String(c.id) === String(id))?.nombre).filter(Boolean)
+              : []
             return (
               <div key={t.id} style={{
                 border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '14px 16px',
@@ -220,7 +251,7 @@ export default function Integraciones() {
                       ))
                     ) : (
                       <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                        {t.tipo === 'mayorista' ? 'Todas las subcategorías' : 'Todas las categorías'}
+                        {t.tipo === 'mayorista' ? 'Todas las subcategorías' : t.tipo === 'woocommerce' ? 'Solo productos tildados' : ''}
                       </span>
                     )}
                   </div>
@@ -298,17 +329,6 @@ function TiendaForm({ initial, listas, categorias, subcategorias, onCancel, onSa
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
   }, [onCancel])
-
-  const toggleCategoria = (id) => {
-    setForm((f) => {
-      const ids = f.categorias_ids.map(String)
-      const sid = String(id)
-      return {
-        ...f,
-        categorias_ids: ids.includes(sid) ? ids.filter((i) => i !== sid) : [...ids, sid],
-      }
-    })
-  }
 
   const toggleSubcategoria = (id) => {
     setForm((f) => {
@@ -493,44 +513,48 @@ function TiendaForm({ initial, listas, categorias, subcategorias, onCancel, onSa
             </span>
           </div>
 
-          {/* Categorías */}
-          {form.tipo !== 'mayorista' && (
+          {/* Subcategorías que publica la tienda web */}
+          {form.tipo === 'woocommerce' && (
           <div>
             <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-muted)', display: 'block', marginBottom: 6 }}>
-              Categorías a sincronizar
+              Subcategorías que se publican en esta web
             </label>
-            {categorias.length === 0 ? (
-              <p style={{ fontSize: 13, color: 'var(--text-muted)', margin: 0 }}>No hay categorías creadas.</p>
+            {subcategorias.length === 0 ? (
+              <p style={{ fontSize: 13, color: 'var(--text-muted)', margin: 0 }}>No hay subcategorías creadas.</p>
             ) : (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                {categorias.map((c) => {
-                  const sel = form.categorias_ids.map(String).includes(String(c.id))
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {[...categorias, { id: null, nombre: 'Sin categoría' }].map((cat) => {
+                  const subs = subcategorias.filter((c) => (cat.id == null ? !categorias.some((x) => x.id === c.categoria_id) : c.categoria_id === cat.id))
+                  if (!subs.length) return null
                   return (
-                    <label
-                      key={c.id}
-                      style={{
-                        display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer',
-                        padding: '5px 10px', borderRadius: 'var(--radius-sm)', fontSize: 13,
-                        border: `1px solid ${sel ? 'var(--primary)' : 'var(--border)'}`,
-                        background: sel ? 'var(--primary-faint)' : 'var(--bg-cell)',
-                        color: sel ? 'var(--primary)' : 'var(--text)',
-                        userSelect: 'none', transition: 'all 0.15s',
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        style={{ display: 'none' }}
-                        checked={sel}
-                        onChange={() => toggleCategoria(c.id)}
-                      />
-                      {sel ? '✓ ' : ''}{c.nombre}
-                    </label>
+                    <div key={cat.id ?? 'sin'}>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.04em', marginBottom: 4 }}>{cat.nombre}</div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        {subs.map((c) => {
+                          const sel = form.subcategorias_ids.map(String).includes(String(c.id))
+                          return (
+                            <label key={c.id} style={{
+                              display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer',
+                              padding: '4px 10px', borderRadius: 'var(--radius-sm)', fontSize: 13,
+                              border: `1px solid ${sel ? '#7c3aed' : 'var(--border)'}`,
+                              background: sel ? 'rgba(124,58,237,0.10)' : 'var(--bg-cell)',
+                              color: sel ? '#7c3aed' : 'var(--text)', userSelect: 'none',
+                            }}>
+                              <input type="checkbox" style={{ display: 'none' }} checked={sel} onChange={() => toggleSubcategoria(c.id)} />
+                              {sel ? '✓ ' : ''}{c.nombre}
+                            </label>
+                          )
+                        })}
+                      </div>
+                    </div>
                   )
                 })}
               </div>
             )}
             <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: '6px 0 0' }}>
-              Sin selección = se sincronizan todas las categorías.
+              Todos los productos de las subcategorías marcadas se publican solos en esta web, con su lista de precios; si un producto sale de ellas, se despublica (no se borra).
+              En la ficha de cada producto se puede sumar uno suelto o dejar afuera uno puntual.
+              Sin marcar ninguna, se publican solo los productos que tienen esta tienda tildada.
             </p>
           </div>
           )}

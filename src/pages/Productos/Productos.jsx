@@ -11,7 +11,7 @@ import PublicarMLModal from './PublicarMLModal'
 import ImageThumb from '../../components/ImageThumb'
 import { exportCatalogoPDF } from '../../lib/pdf'
 import { exportCatalogoCSV } from '../../lib/csv'
-import { syncToWoo, syncManyToWoo, conCategoriasWeb } from '../../lib/wooSync'
+import { syncToWoo, syncManyToWoo, conCategoriasWeb, vaAAlgunaTienda } from '../../lib/wooSync'
 import { syncMayorista, ocultarEnMayorista } from '../../lib/mayoristaSync'
 import { useAuth } from '../../lib/AuthContext'
 import { aplicarStockPropio } from '../../lib/stock'
@@ -91,7 +91,7 @@ El producto es de otro negocio: no se edita, pero el stock lo llevás vos.`, Str
       supabase.from('branding').select('*').eq('user_id', orgId).maybeSingle(),
       supabase.from('rubros').select('*').order('created_at'),
       supabase.from('subcategorias').select('*').order('nombre'),
-      supabase.from('tiendas').select('id, nombre, tipo, activa, url, webhook_secret, lista_id').eq('activa', true).order('created_at'),
+      supabase.from('tiendas').select('id, nombre, tipo, activa, url, webhook_secret, lista_id, subcategorias_ids').eq('activa', true).order('created_at'),
     ])
     setItems(await aplicarStockPropio(p.data || [], orgId))
     setListas(l.data || [])
@@ -235,7 +235,7 @@ El producto es de otro negocio: no se edita, pero el stock lo llevás vos.`, Str
   }
 
   const handleSyncAll = async () => {
-    const candidatos = items.filter(p => p.tiendas_ids?.length)
+    const candidatos = items.filter(p => vaAAlgunaTienda(p, tiendas))
     const hayMayorista = tiendas.some(t => t.tipo === 'mayorista' && t.activa && t.url && t.webhook_secret)
     if (!candidatos.length && !hayMayorista) {
       alert('Ningún producto tiene una tienda web asignada todavía.')

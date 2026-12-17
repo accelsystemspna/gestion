@@ -31,7 +31,50 @@ export function conCategoriasWeb(producto, subcategorias) {
 }
 
 /**
- * Envía un producto a todas las tiendas WooCommerce activas que tiene asignadas.
+ * ¿Este producto se publica en esta tienda web?
+ * - Tienda con subcategorías elegidas (tienda.subcategorias_ids): van todos los productos de esas subcategorías,
+ *   salvo los excluidos a mano (producto.tiendas_excluidas), más los sumados a mano (producto.tiendas_ids).
+ * - Tienda sin subcategorías: solo los productos que la tienen tildada (producto.tiendas_ids), como siempre.
+ */
+export function publicaEnTienda(producto, tienda) {
+  const id = String(tienda.id)
+  const tildada = (producto.tiendas_ids || []).map(String).includes(id)
+  const subs = (tienda.subcategorias_ids || []).map(String)
+  if (tienda.tipo !== 'woocommerce' || !subs.length) return tildada
+  if ((producto.tiendas_excluidas || []).map(String).includes(id)) return false
+  return tildada || subs.includes(String(producto.subcategoria_id))
+}
+
+/** ¿La tienda publica por subcategoría? */
+export const publicaPorSubcategoria = (tienda) => tienda.tipo === 'woocommerce' && (tienda.subcategorias_ids || []).length > 0
+
+/** Tiendas web activas y conectadas (las que reciben productos). */
+const tiendasWeb = (tiendas) => (tiendas || []).filter(t => t.tipo === 'woocommerce' && t.activa && t.url && t.webhook_secret)
+
+/** ¿Va a alguna tienda web? (para armar la lista de "Sincronizar todo" y los re-sync masivos) */
+export const vaAAlgunaTienda = (producto, tiendas) => tiendasWeb(tiendas).some(t => publicaEnTienda(producto, t))
+
+/**
+ * Despublica (no borra) un SKU en las tiendas indicadas: manda activo=false.
+ * Si la tienda no tiene ese SKU, WordPress no hace nada.
+ */
+export async function despublicarEnTiendas(sku, tiendas) {
+  for (const tienda of tiendasWeb(tiendas)) {
+    try {
+      await fetch(tienda.url.replace(/\/$/, '') + '/wp-json/accel-sync/v1/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-webhook-secret': tienda.webhook_secret },
+        body: JSON.stringify({ type: 'UPDATE', record: { sku, activo: false } }),
+        signal: AbortSignal.timeout(15000),
+      })
+    } catch (err) {
+      console.warn(`[wooSync] No se pudo despublicar ${sku} en "${tienda.nombre}":`, err.message)
+    }
+  }
+}
+
+/**
+ * Envía un producto a todas las tiendas WooCommerce activas donde se publica (ver publicaEnTienda).
  * Se llama en background después de guardar — los errores no interrumpen el flujo.
  *
  * @param {object[]} tiendas  - Tiendas con: id, tipo, activa, url, webhook_secret, lista_id
@@ -39,17 +82,14 @@ export function conCategoriasWeb(producto, subcategorias) {
  * @param {object}   producto - { sku, nombre, costo_base, imagen_web_url, imagen_url, activo, tiendas_ids }
  * @returns {Promise<boolean>} true si se sincronizó al menos una tienda sin error
  */
-export async function syncToWoo({ tiendas, listas, producto, compartidas }) {
-  const ids = (producto.tiendas_ids || []).map(String)
+export async function syncToWoo({ tiendas, listas, producto, compartidas, antes }) {
+  const wooTiendas = tiendasWeb(tiendas).filter(t => publicaEnTienda(producto, t))
 
-  const wooTiendas = tiendas.filter(
-    t =>
-      t.tipo === 'woocommerce' &&
-      t.activa &&
-      t.url &&
-      t.webhook_secret &&
-      ids.includes(String(t.id))
-  )
+  // Si antes se publicaba en una tienda por subcategoría y ahora no (cambió de subcategoría o se excluyó), se despublica.
+  if (antes) {
+    const salen = tiendasWeb(tiendas).filter(t => publicaPorSubcategoria(t) && publicaEnTienda(antes, t) && !publicaEnTienda(producto, t))
+    if (salen.length) await despublicarEnTiendas(antes.sku || producto.sku, salen)
+  }
 
   let ok = true
 
@@ -168,7 +208,7 @@ export async function syncToWoo({ tiendas, listas, producto, compartidas }) {
  * @returns {Promise<{ total: number, sincronizados: number, errores: number }>}
  */
 export async function syncManyToWoo(productos, { tiendas, listas }, { batchSize = 5 } = {}) {
-  const candidatos = (productos || []).filter(p => p.tiendas_ids?.length)
+  const candidatos = (productos || []).filter(p => vaAAlgunaTienda(p, tiendas))
   let sincronizados = 0
   let errores = 0
   const compartidas = candidatos.length ? await cargarImagenesCompartidas({ force: true }) : []

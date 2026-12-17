@@ -52,7 +52,7 @@ export default function ComboForm({ initial, onCancel, onSaved, onAvanzado }) {
     Promise.all([
       supabase.from('categorias').select('*').order('nombre'),
       supabase.from('subcategorias').select('*').order('nombre'),
-      supabase.from('tiendas').select('id, nombre, tipo, activa, url, webhook_secret, lista_id').eq('activa', true).order('created_at'),
+      supabase.from('tiendas').select('id, nombre, tipo, activa, url, webhook_secret, lista_id, subcategorias_ids').eq('activa', true).order('created_at'),
       supabase.from('listas_precios').select('*').order('created_at'),
       supabase.from('productos').select('id, sku, nombre, imagen_url, costo_base, categoria_id, subcategoria_id, alto_producto, multiplo_mayorista, combo_items').order('sku'),
     ]).then(([c, s, t, l, p]) => {

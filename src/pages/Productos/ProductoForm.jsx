@@ -4,7 +4,7 @@ import { materialesOcultos, paraElegir } from '../../lib/materiales'
 import { fmtMoney, padId } from '../../lib/format'
 import { calcCosto3D, calcInsumo, precioVenta } from '../../lib/pricing'
 import { recalcularCCPorProductos } from '../../lib/recalcularCC'
-import { syncToWoo, cargarImagenesCompartidas } from '../../lib/wooSync'
+import { syncToWoo, cargarImagenesCompartidas, publicaEnTienda, publicaPorSubcategoria } from '../../lib/wooSync'
 import { syncMayorista } from '../../lib/mayoristaSync'
 import { useAuth } from '../../lib/AuthContext'
 import TabMercadoLibre from './TabMercadoLibre'
@@ -89,6 +89,7 @@ const blank = {
   paquete_ancho: '',
   paquete_alto: '',
   tiendas_ids: [],
+  tiendas_excluidas: [],
   combo_items: [],
   piezas: [{ ...blankPieza }],
   tarifas_sel: [{ ...blankTarifaSel }],
@@ -166,6 +167,7 @@ export default function ProductoForm({ initial, onCancel, onSaved, onSavedNext, 
         promo_fecha_desde: initial.promo_fecha_desde || '',
         promo_fecha_hasta: initial.promo_fecha_hasta || '',
         tiendas_ids: initial.tiendas_ids || [],
+        tiendas_excluidas: initial.tiendas_excluidas || [],
         combo_items: initial.combo_items || [],
         tarifas_sel: initial.tarifas_producto || [{ ...blankTarifaSel }],
         piezas: initial.piezas || [{
@@ -237,7 +239,7 @@ export default function ProductoForm({ initial, onCancel, onSaved, onSavedNext, 
       supabase.from('materiales').select('*').order('id'),
       supabase.from('tarifas').select('*').order('id'),
       supabase.from('listas_precios').select('*').order('created_at'),
-      supabase.from('tiendas').select('id, nombre, tipo, activa, url, webhook_secret, lista_id').eq('activa', true).order('created_at'),
+      supabase.from('tiendas').select('id, nombre, tipo, activa, url, webhook_secret, lista_id, subcategorias_ids').eq('activa', true).order('created_at'),
       supabase.from('rubros').select('*').order('created_at'),
       supabase.from('subcategorias').select('*').order('nombre'),
       supabase.from('productos').select('id, sku, nombre, imagen_url, costo_base, combo_items').order('nombre'),
@@ -476,6 +478,7 @@ export default function ProductoForm({ initial, onCancel, onSaved, onSavedNext, 
       paquete_ancho: form.paquete_ancho !== '' ? Number(form.paquete_ancho) : null,
       paquete_alto: form.paquete_alto !== '' ? Number(form.paquete_alto) : null,
       tiendas_ids: form.tiendas_ids || [],
+      tiendas_excluidas: form.tiendas_excluidas || [],
       incremento: Number(form.incremento) || 0,
       piezas: tipoFab === 'Melamina' ? form.piezas : null,
       tarifas_producto: tipoFab === 'Melamina' ? form.tarifas_sel : null,
@@ -543,6 +546,8 @@ export default function ProductoForm({ initial, onCancel, onSaved, onSavedNext, 
         paquete_alto:    payload.paquete_alto,
         activo:        payload.activo,
         tiendas_ids:   payload.tiendas_ids,
+        tiendas_excluidas: payload.tiendas_excluidas,
+        subcategoria_id:   payload.subcategoria_id,
         promo_activa:      payload.promo_activa,
         promo_tipo:        payload.promo_tipo,
         promo_valor:       payload.promo_valor,
@@ -552,6 +557,8 @@ export default function ProductoForm({ initial, onCancel, onSaved, onSavedNext, 
         promo_fecha_desde: payload.promo_fecha_desde,
         promo_fecha_hasta: payload.promo_fecha_hasta,
       },
+      // Cómo estaba antes de guardar: si dejó de ir a una tienda por subcategoría, se despublica allá.
+      antes: initial?.id ? initial : null,
     }).catch(err => console.error('[wooSync]', err))
 
     // Enviar al portal mayorista (si hay una tienda mayorista activa; si no, no hace nada)
@@ -630,6 +637,7 @@ export default function ProductoForm({ initial, onCancel, onSaved, onSavedNext, 
         usar_imagenes_compartidas: form.usar_imagenes_compartidas !== false,
         incremento:       form.incremento ?? 0,
         tiendas_ids:      form.tiendas_ids ?? [],
+        tiendas_excluidas: form.tiendas_excluidas ?? [],
         categorias_web_ids: form.categorias_web_ids ?? [],
         // Dimensiones, embalaje, SEO y materiales se resetean para que el
         // usuario ingrese los valores propios de la variante
@@ -1217,12 +1225,20 @@ export default function ProductoForm({ initial, onCancel, onSaved, onSavedNext, 
                     {tiendas.filter(t=>t.tipo!=='mayorista').map(t=>{
                       const COLORS={woocommerce:['#7c3aed','#f5f3ff'],mercadolibre:['#d97706','#fffbeb']}
                       const [color,bg]=COLORS[t.tipo]||['#64748b','#f1f5f9']
-                      const sel=(form.tiendas_ids||[]).map(String).includes(String(t.id))
-                      const toggle=()=>{ const ids=(form.tiendas_ids||[]).map(String); const sid=String(t.id); set('tiendas_ids',sel?ids.filter(i=>i!==sid):[...ids,sid]) }
+                      const sid=String(t.id)
+                      const sel=publicaEnTienda(form,t)
+                      // Tienda por subcategoría: si el producto está en una de sus subcategorías, la casilla lo excluye o lo vuelve a sumar.
+                      const porSub=publicaPorSubcategoria(t) && (t.subcategorias_ids||[]).map(String).includes(String(form.subcategoria_id))
+                      const toggle=()=>{
+                        const ids=(form.tiendas_ids||[]).map(String), exc=(form.tiendas_excluidas||[]).map(String)
+                        if (porSub) set('tiendas_excluidas', sel ? [...exc,sid] : exc.filter(i=>i!==sid))
+                        else set('tiendas_ids', sel ? ids.filter(i=>i!==sid) : [...ids,sid])
+                      }
                       return (
                         <label key={t.id} onClick={toggle} style={{ display:'flex', alignItems:'center', gap:7, cursor:'pointer', padding:'7px 12px', borderRadius: 'var(--radius-sm)', userSelect:'none', border:`1px solid ${sel?color:'var(--border)'}`, background:sel?bg:'var(--bg-cell)', transition:'all 0.15s' }}>
                           <div style={{ width:8, height:8, borderRadius:'50%', background:sel?color:'#cbd5e1', flexShrink:0 }} />
                           <span style={{ fontSize:13, fontWeight:sel?600:400, color:sel?color:'var(--text)' }}>{t.nombre}</span>
+                          {porSub && <span style={{ fontSize:10, color:'var(--text-muted)' }} title="Esta tienda publica la subcategoría del producto: destildá para dejar afuera solo este producto">{sel?'por subcategoría':'excluido'}</span>}
                           <span style={{ fontSize:10, fontWeight:700, padding:'1px 5px', borderRadius: 'var(--radius-sm)', background:sel?color:'#e2e8f0', color:sel?'white':'#94a3b8' }}>{t.tipo==='woocommerce'?'WC':'ML'}</span>
                         </label>
                       )
