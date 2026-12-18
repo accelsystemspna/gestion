@@ -60,7 +60,7 @@ export default function MercadoLibreCard() {
   }
 
   const cambiarFacturar = async (v) => {
-    if (v && !confirm('Cada venta de Mercado Libre se va a facturar sola (Factura C real en ARCA) cuando Mercado Libre la marque como despachada. Las de compradores con CUIT quedan para hacer a mano. ¿Activar?')) return
+    if (v && !confirm('Cada venta de Mercado Libre se va a facturar sola (Factura C real en ARCA) cuando Mercado Libre la marque como despachada. Si el comprador pidió factura con CUIT, sale a su nombre con la condición frente al IVA que informa Mercado Libre. ¿Activar?')) return
     setOcupado('facturar'); setMsg(null)
     try { const r = await mlApi('facturacion_config', { facturar_al_despachar: v }); setFacturar(!!r.facturar_al_despachar) }
     catch (err) { setMsg({ tipo: 'error', texto: err.message }) }
@@ -99,7 +99,7 @@ export default function MercadoLibreCard() {
           <span>
             <strong>Facturar automáticamente al despachar</strong>
             <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: 12 }}>
-              Cuando Mercado Libre marca la venta como despachada se emite la Factura C, y el programa la sube a la venta en Mercado Libre la próxima vez que esté abierto. Compradores con CUIT: a mano.
+              Cuando Mercado Libre marca la venta como despachada se emite la Factura C, y el programa la sube a la venta en Mercado Libre la próxima vez que esté abierto. Si el comprador cargó CUIT, la factura sale a su nombre.
             </span>
           </span>
         </label>

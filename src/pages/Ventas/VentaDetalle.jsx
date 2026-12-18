@@ -5,6 +5,7 @@ import { generarFacturaC, buildWhatsAppText } from '../../lib/facturaC'
 import { facturaEnPanel, sincronizarTicketCliente, quitarTicketCliente } from '../../lib/documentosCliente'
 import { generarComprobanteVenta } from '../../lib/comprobanteVenta'
 import { CONDICIONES_IVA, DOC_CONSUMIDOR, DOC_CUIT, DOC_CUIL, NOMBRE_DOC, cuitValido, receptorDeCliente, soloDigitos } from '../../lib/cuit'
+import TraerDatosArca from '../../components/TraerDatosArca'
 import { ajustarStock } from '../../lib/stock'
 import FacturaCPreview from './FacturaCPreview'
 import NotasCredito from '../../components/NotasCredito'
@@ -112,6 +113,7 @@ export default function VentaDetalle({ ventaId, onClose, onUpdated }) {
           concepto: factOpts.concepto,
           doc_tipo: factOpts.docTipo,
           doc_nro:  factOpts.docTipo === DOC_CONSUMIDOR ? '0' : soloDigitos(factOpts.docNro),
+          cond_iva: factOpts.docTipo === DOC_CONSUMIDOR ? 'Consumidor Final' : factOpts.condIva,
         },
       })
       if (error) throw new Error(error.message)
@@ -145,6 +147,12 @@ export default function VentaDetalle({ ventaId, onClose, onUpdated }) {
       // Para reimprimirla igual. Aparte: la factura ya quedó guardada aunque esto falle.
       supabase.from('ventas').update(datosFactura).eq('id', venta.id)
         .then(({ error: e }) => { if (e) console.warn('[factura] no se guardaron los datos del receptor', e.message) })
+      // Si el cliente no tenía CUIT en la ficha, queda guardado para la próxima
+      if (conDoc && venta.cliente_id) {
+        supabase.from('clientes').update({ cuit: soloDigitos(factOpts.docNro), cuit_tipo: NOMBRE_DOC[factOpts.docTipo], condicion_iva: factOpts.condIva })
+          .eq('id', venta.cliente_id).is('cuit', null)
+          .then(({ error: e }) => { if (e) console.warn('[factura] no se guardó el CUIT en la ficha', e.message) })
+      }
       const emitida = { ...venta, ...datosFactura, cae: data.cae, cae_vto: data.caeVto, nro_factura: data.nroFactura, venta_items: items }
       setFactEmitida(emitida)
       // Con factura, el cliente ve la factura en lugar del ticket.
@@ -683,6 +691,9 @@ export default function VentaDetalle({ ventaId, onClose, onUpdated }) {
                 <input className="input" placeholder={`${NOMBRE_DOC[factOpts.docTipo]} del cliente`}
                   value={factOpts.docNro} onChange={e => setFactOpts(o => ({ ...o, docNro: e.target.value }))}
                   style={{ fontSize: 14 }} />
+              )}
+              {factOpts.docTipo !== DOC_CONSUMIDOR && (
+                <TraerDatosArca cuit={factOpts.docNro} onDatos={(d) => setFactOpts(o => ({ ...o, condIva: CONDICIONES_IVA.includes(d.condicion_iva) ? d.condicion_iva : o.condIva }))} />
               )}
               {factOpts.docTipo !== DOC_CONSUMIDOR && (
                 <select className="select" value={factOpts.condIva} onChange={e => setFactOpts(o => ({ ...o, condIva: e.target.value }))} style={{ fontSize: 14 }}>

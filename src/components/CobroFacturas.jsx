@@ -5,7 +5,8 @@ import { fmtMoney } from '../lib/format'
 import { portalApi } from '../lib/portalApi'
 import { generarFacturaC } from '../lib/facturaC'
 import { facturaParteEnPanel, sincronizarTicketCliente, ticketPedido } from '../lib/documentosCliente'
-import { receptorDeCliente, cuitValido, fmtCuit, NOMBRE_DOC, DOC_CONSUMIDOR } from '../lib/cuit'
+import { receptorDeCliente, cuitValido, fmtCuit, soloDigitos, NOMBRE_DOC, DOC_CONSUMIDOR, DOC_CUIT, DOC_CUIL, CONDICIONES_IVA } from '../lib/cuit'
+import TraerDatosArca from './TraerDatosArca'
 import { FACTURAR_PARTES_EN_PRODUCCION, FORMAS_COBRO, DETALLE_FACTURA, CONCEPTOS, resumen, redondear, cargarFacturas, emitirParte, ventaParaFactura, arcaParaFactura, numeroFactura } from '../lib/cobro'
 
 const lbl = { fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.04em' }
@@ -140,18 +141,31 @@ export default function CobroFacturas({ ventaId = null, pedidoId = null, referen
   const abrirFactura = (concepto) => {
     setSiguiente(false)
     const sugerido = concepto === 'sena' ? Math.min(r.senaSinFacturar, r.falta) : concepto === 'saldo' ? saldoSinFacturar : r.falta
-    setFact({ concepto, importe: String(sugerido || ''), cf: receptorFicha.docTipo === DOC_CONSUMIDOR, confirmar: false, solicitudId: crypto.randomUUID() })
+    setFact({
+      concepto, importe: String(sugerido || ''), confirmar: false, solicitudId: crypto.randomUUID(),
+      // A quién: consumidor final, el CUIT de la ficha, u otro CUIT escrito ahora
+      quien: receptorFicha.docTipo === DOC_CONSUMIDOR ? 'cf' : 'ficha',
+      otroTipo: 'CUIT', otroNro: '', otroCond: 'Consumidor Final', otroNombre: '', guardarEnFicha: !!reg.cliente_id,
+    })
     setMsg(null)
   }
   const importe = redondear(fact?.importe)
   const errorImporte = !fact ? '' : importe <= 0 ? 'Escribí un importe mayor a cero.' : importe > r.falta ? `No puede superar lo que falta facturar (${fmtMoney(r.falta)}).` : ''
-  const receptor = fact?.cf ? { docTipo: DOC_CONSUMIDOR, docNro: '', condIva: 'Consumidor Final' } : receptorFicha
+  const receptor = !fact || fact.quien === 'cf' ? { docTipo: DOC_CONSUMIDOR, docNro: '', condIva: 'Consumidor Final' }
+    : fact.quien === 'ficha' ? receptorFicha
+    : { docTipo: fact.otroTipo === 'CUIL' ? DOC_CUIL : DOC_CUIT, docNro: soloDigitos(fact.otroNro), condIva: fact.otroCond }
+  const errorReceptor = fact?.quien === 'otro' && !cuitValido(fact.otroNro) ? `Revisá el ${fact.otroTipo}: tiene que tener 11 números y el último no coincide.` : ''
+  const nombreFactura = (fact?.quien === 'otro' && fact.otroNombre.trim()) || reg.cliente_nombre || 'Consumidor Final'
 
   const emitir = async () => {
     setOcupado('factura'); setMsg(null)
-    const res = await emitirParte({ ventaId, pedidoId, concepto: fact.concepto, importe, detalle: DETALLE_FACTURA[fact.concepto](referencia, titulo), receptor, solicitudId: fact.solicitudId })
+    const res = await emitirParte({ ventaId, pedidoId, concepto: fact.concepto, importe, detalle: DETALLE_FACTURA[fact.concepto](referencia, titulo), receptor, solicitudId: fact.solicitudId, receptorNombre: fact.quien === 'otro' ? fact.otroNombre.trim() : null })
     if (!res.ok) { setOcupado(null); setFact((f) => ({ ...f, confirmar: false })); setMsg({ tipo: 'error', texto: 'No se emitió la factura: ' + res.error }); await cargar(); return }
     const f = res.factura
+    // CUIT nuevo: queda en la ficha para la próxima
+    if (fact.quien === 'otro' && fact.guardarEnFicha && reg.cliente_id) {
+      await supabase.from('clientes').update({ cuit: receptor.docNro, cuit_tipo: fact.otroTipo, condicion_iva: receptor.condIva }).eq('id', reg.cliente_id)
+    }
     // Copia para el panel del cliente y aviso al portal. Si fallan, la factura ya está emitida igual.
     if (arca) await facturaParteEnPanel({ factura: f, base, clienteId: reg.cliente_id, arcaConfig: arca, branding, orgId })
     if (esVenta && f.modo === 'produccion') await sincronizarTicketCliente(reg.id)
@@ -308,13 +322,52 @@ export default function CobroFacturas({ ventaId = null, pedidoId = null, referen
             {errorImporte && <div style={{ fontSize: 12, color: '#dc2626' }}>{errorImporte}</div>}
             <div style={{ fontSize: 13 }}>Detalle: <strong>{DETALLE_FACTURA[fact.concepto](referencia, titulo)}</strong></div>
             <div style={{ fontSize: 13 }}>
-              A nombre de: <strong>{reg.cliente_nombre || 'Consumidor Final'}</strong>
-              {' · '}{receptor.docTipo === DOC_CONSUMIDOR ? 'Consumidor Final' : `${NOMBRE_DOC[receptor.docTipo]} ${fmtCuit(receptor.docNro)} · ${receptor.condIva}`}
+              A nombre de: <strong>{nombreFactura}</strong>
+              {' · '}{receptor.docTipo === DOC_CONSUMIDOR ? 'Consumidor Final' : `${NOMBRE_DOC[receptor.docTipo]} ${fmtCuit(receptor.docNro) || '—'} · ${receptor.condIva}`}
             </div>
-            {cuitValido(cliente?.cuit) && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-                <input type="checkbox" checked={fact.cf} disabled={fact.confirmar} onChange={(e) => setFact((f) => ({ ...f, cf: e.target.checked }))} /> Consumidor final
+            <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 13 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <input type="radio" checked={fact.quien === 'cf'} disabled={fact.confirmar} onChange={() => setFact((f) => ({ ...f, quien: 'cf' }))} /> Consumidor final
               </label>
+              {cuitValido(cliente?.cuit) && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input type="radio" checked={fact.quien === 'ficha'} disabled={fact.confirmar} onChange={() => setFact((f) => ({ ...f, quien: 'ficha' }))} /> {NOMBRE_DOC[receptorFicha.docTipo]} de la ficha ({fmtCuit(receptorFicha.docNro)})
+                </label>
+              )}
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <input type="radio" checked={fact.quien === 'otro'} disabled={fact.confirmar} onChange={() => setFact((f) => ({ ...f, quien: 'otro' }))} /> {cuitValido(cliente?.cuit) ? 'Otro CUIT' : 'Con CUIT o CUIL'}
+              </label>
+            </div>
+            {fact.quien === 'otro' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, background: 'var(--bg-muted)', borderRadius: 'var(--radius-sm)', padding: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '90px 1fr', gap: 8 }}>
+                  <label><div style={lbl}>Documento</div>
+                    <select className="input" value={fact.otroTipo} disabled={fact.confirmar} onChange={(e) => setFact((f) => ({ ...f, otroTipo: e.target.value }))}>
+                      <option>CUIT</option><option>CUIL</option>
+                    </select></label>
+                  <label><div style={lbl}>Número</div>
+                    <input className="input" inputMode="numeric" placeholder="Ej: 20-12345678-6" value={fact.otroNro} disabled={fact.confirmar}
+                      onChange={(e) => setFact((f) => ({ ...f, otroNro: e.target.value }))} /></label>
+                </div>
+                {fact.otroNro.trim() && errorReceptor && <div style={{ fontSize: 12, color: '#dc2626' }}>{errorReceptor}</div>}
+                {!fact.confirmar && (
+                  <TraerDatosArca cuit={fact.otroNro} onDatos={(d) => setFact((f) => ({
+                    ...f, otroNombre: d.nombre || f.otroNombre, otroCond: CONDICIONES_IVA.includes(d.condicion_iva) ? d.condicion_iva : f.otroCond,
+                  }))} />
+                )}
+                <label><div style={lbl}>Nombre o razón social en la factura</div>
+                  <input className="input" value={fact.otroNombre} placeholder={reg.cliente_nombre || ''} disabled={fact.confirmar}
+                    onChange={(e) => setFact((f) => ({ ...f, otroNombre: e.target.value }))} /></label>
+                <label><div style={lbl}>Condición frente al IVA</div>
+                  <select className="input" value={fact.otroCond} disabled={fact.confirmar} onChange={(e) => setFact((f) => ({ ...f, otroCond: e.target.value }))}>
+                    {CONDICIONES_IVA.map((v) => <option key={v}>{v}</option>)}
+                  </select></label>
+                {reg.cliente_id && (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                    <input type="checkbox" checked={fact.guardarEnFicha} disabled={fact.confirmar} onChange={(e) => setFact((f) => ({ ...f, guardarEnFicha: e.target.checked }))} /> Guardar este {fact.otroTipo} en la ficha del cliente
+                  </label>
+                )}
+              </div>
             )}
             {fact.confirmar ? (
               <div style={{ background: modo === 'produccion' ? '#fef2f2' : '#fffbeb', border: `1px solid ${modo === 'produccion' ? '#fecaca' : '#fcd34d'}`, color: modo === 'produccion' ? '#7f1d1d' : '#78350f', borderRadius: 'var(--radius-sm)', padding: '8px 10px', fontSize: 13 }}>
@@ -327,7 +380,7 @@ export default function CobroFacturas({ ventaId = null, pedidoId = null, referen
             ) : (
               <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
                 <button className="btn btn-sm" onClick={() => setFact(null)}>Cancelar</button>
-                <button className="btn btn-sm btn-primary" disabled={!!errorImporte} onClick={() => setFact((f) => ({ ...f, confirmar: true }))}>Emitir factura</button>
+                <button className="btn btn-sm btn-primary" disabled={!!errorImporte || !!errorReceptor} onClick={() => setFact((f) => ({ ...f, confirmar: true }))}>Emitir factura</button>
               </div>
             )}
           </div>

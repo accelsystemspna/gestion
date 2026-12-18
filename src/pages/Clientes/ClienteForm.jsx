@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../lib/AuthContext'
 import { CONDICIONES_IVA, cuitValido, soloDigitos, fmtCuit } from '../../lib/cuit'
+import TraerDatosArca from '../../components/TraerDatosArca'
 
 const ESTADOS = ['pagado', 'pendiente', 'cancelado']
 
@@ -52,6 +53,17 @@ export default function ClienteForm({ cliente, onClose, onSaved, etiquetas = [] 
   const [newCompra, setNewCompra] = useState({ descripcion: '', monto: '', fecha: today(), estado: 'pendiente', notas: '' })
   const [addingCompra, setAddingCompra] = useState(false)
   const [etiquetaCustom, setEtiquetaCustom] = useState(false)
+  const [arcaDatos, setArcaDatos] = useState(null) // lo último que devolvió ARCA, para ofrecer usar su nombre/domicilio
+  // Datos de ARCA: completa lo vacío y la condición; si ya había nombre o dirección distintos, ofrece reemplazarlos.
+  const usarArca = (d) => {
+    setArcaDatos(d)
+    setForm((f) => ({
+      ...f,
+      nombre: f.nombre.trim() ? f.nombre : (d.nombre || f.nombre),
+      direccion: f.direccion.trim() ? f.direccion : (d.domicilio || f.direccion),
+      condicion_iva: CONDICIONES_IVA.includes(d.condicion_iva) ? d.condicion_iva : f.condicion_iva,
+    }))
+  }
 
   function today() {
     return new Date().toISOString().slice(0, 10)
@@ -246,6 +258,21 @@ export default function ClienteForm({ cliente, onClose, onSaved, etiquetas = [] 
                   <input style={inputStyle} value={form.cuit} onChange={set('cuit')} inputMode="numeric" placeholder="Opcional. Ej: 20-12345678-6" />
                 </Field>
               </div>
+              {form.cuit.trim() && (
+                <div style={{ marginBottom: 12 }}>
+                  <TraerDatosArca cuit={form.cuit} onDatos={usarArca} />
+                  {arcaDatos?.nombre && arcaDatos.nombre !== form.nombre.trim() && (
+                    <button type="button" className="btn btn-sm btn-ghost" style={{ marginTop: 4 }} onClick={() => setForm((f) => ({ ...f, nombre: arcaDatos.nombre }))}>
+                      Usar «{arcaDatos.nombre}» como nombre
+                    </button>
+                  )}
+                  {arcaDatos?.domicilio && arcaDatos.domicilio !== form.direccion.trim() && (
+                    <button type="button" className="btn btn-sm btn-ghost" style={{ marginTop: 4 }} onClick={() => setForm((f) => ({ ...f, direccion: arcaDatos.domicilio }))}>
+                      Usar el domicilio fiscal: {arcaDatos.domicilio}
+                    </button>
+                  )}
+                </div>
+              )}
               {form.cuit.trim() && (
                 <Field label="Condición frente al IVA">
                   <select style={inputStyle} value={form.condicion_iva} onChange={set('condicion_iva')}>

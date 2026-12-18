@@ -2,7 +2,7 @@
 // Autentica con WSAA de ARCA y emite Factura C via WSFE
 import { serve }        from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { URLS, getToken, ultimoNro, emitirFactura, fechaHoyARCCYYMMDD, accesoArca, fechaISO } from '../_shared/arca.ts'
+import { URLS, getToken, ultimoNro, emitirFactura, fechaHoyARCCYYMMDD, accesoArca, fechaISO, condicionIvaId, consultarPadron } from '../_shared/arca.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin':  '*',
@@ -40,6 +40,22 @@ serve(async (req) => {
       return new Response(JSON.stringify({ ok: false, error: 'ARCA no configurado' }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
+    }
+
+    // ── Datos de un CUIT (constancia de inscripción) ─────────────────────────
+    const bodyPrev = await req.clone().json().catch(() => ({}))
+    if (bodyPrev.accion === 'padron') {
+      const resp = (data: unknown) => new Response(JSON.stringify(data), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+      const nro = String(bodyPrev.cuit ?? '').replace(/\D/g, '')
+      if (nro.length !== 11) return resp({ ok: false, error: 'El CUIT tiene que tener 11 números.' })
+      try {
+        return resp({ ok: true, datos: await consultarPadron(supabaseClient, orgId, nro) })
+      } catch (err) {
+        const m = err instanceof Error ? err.message : String(err)
+        if (m === 'SIN_PERMISO_PADRON') return resp({ ok: false, sin_permiso: true, error: 'Tu certificado de ARCA todavía no tiene habilitada la consulta de CUIT.' })
+        if (m === 'NO_EXISTE') return resp({ ok: false, error: 'ARCA no encontró ese CUIT.' })
+        return resp({ ok: false, error: 'ARCA: ' + m.slice(0, 300) })
+      }
     }
 
     const homo    = cfg.modo !== 'produccion'
@@ -119,9 +135,11 @@ serve(async (req) => {
           url: wsfeUrl, token, sign, cuit: cfg.cuit.replace(/-/g, ''), ptoVta: ptoVtaP,
           cbteTipo: 11, concepto: cfg.concepto ?? 1, docTipo, docNro,
           importe: monto, fecha: fechaArca, nroFactura: nro,
+          condIvaId: docTipo === 99 ? 5 : condicionIvaId(body.cond_iva),
         })
         const { data: factura, error: errGuardar } = await supabaseClient.from('facturas').update({
           estado: 'emitida', cae: r.cae, cae_vto: r.caeVto, nro_factura: r.nroFactura, punto_venta: ptoVtaP,
+          receptor_nombre: docTipo !== 99 && typeof body.receptor_nombre === 'string' && body.receptor_nombre.trim() ? body.receptor_nombre.trim().slice(0, 150) : null,
           fecha: `${fechaArca.slice(0, 4)}-${fechaArca.slice(4, 6)}-${fechaArca.slice(6, 8)}`,
         }).eq('id', reserva.id).select('*').single()
         // ARCA ya la autorizó: aunque no se pueda guardar, se devuelve el CAE para no perderlo.
@@ -189,6 +207,7 @@ serve(async (req) => {
         const r = await emitirFactura({
           url: wsfeUrl, token, sign, cuit: cuitE, ptoVta: pto, cbteTipo: 13, concepto: cfg.concepto ?? 1,
           docTipo: asoc.docTipo, docNro: asoc.docNro, importe: monto, fecha: fechaArca, nroFactura: nro,
+          condIvaId: asoc.docTipo === 99 ? 5 : condicionIvaId(asoc.condIva),
           asociado: { tipo: 11, ptoVta: asoc.pto, nro: asoc.nro, cuit: cuitE, fecha: asoc.fecha.replace(/-/g, '') },
         })
         const { data: nota, error: errG } = await supabaseClient.from('notas_credito').update({
@@ -209,6 +228,7 @@ serve(async (req) => {
       concepto  = cfg.concepto ?? 1,
       doc_tipo  = 99,
       doc_nro   = '0',
+      cond_iva  = null,
     } = body
 
     if (!venta_id || !importe) {
@@ -248,6 +268,7 @@ serve(async (req) => {
       importe: Number(importe),
       fecha: fechaHoyARCCYYMMDD(),
       nroFactura,
+      condIvaId: Number(doc_tipo) === 99 ? 5 : condicionIvaId(cond_iva),
     })
 
     // Guardar en DB

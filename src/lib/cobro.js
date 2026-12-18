@@ -59,12 +59,13 @@ async function mensajeDeError(error) {
  * Emite una factura por una parte. `solicitudId` tiene que ser el mismo si se reintenta: así ARCA no la emite dos veces.
  * @returns {Promise<{ ok: boolean, factura?: object, error?: string }>}
  */
-export async function emitirParte({ ventaId, pedidoId, concepto, importe, detalle, receptor, solicitudId }) {
+export async function emitirParte({ ventaId, pedidoId, concepto, importe, detalle, receptor, solicitudId, receptorNombre }) {
   const { data, error } = await supabase.functions.invoke('emitir-factura', {
     body: {
       accion: 'emitir_parcial', venta_id: ventaId ?? null, pedido_id: pedidoId ?? null, concepto,
       importe: redondear(importe), detalle, solicitud_id: solicitudId,
       doc_tipo: receptor.docTipo, doc_nro: receptor.docNro || '0', cond_iva: receptor.condIva,
+      receptor_nombre: receptorNombre || null,
     },
   })
   if (error) return { ok: false, error: await mensajeDeError(error) }
@@ -75,6 +76,7 @@ export async function emitirParte({ ventaId, pedidoId, concepto, importe, detall
 export function ventaParaFactura(factura, base) {
   return {
     ...base,
+    ...(factura.receptor_nombre ? { cliente_nombre: factura.receptor_nombre } : {}),
     total: Number(factura.importe),
     venta_items: [{ descripcion: factura.detalle, cantidad: 1, subtotal: Number(factura.importe) }],
     nro_factura: factura.nro_factura,
