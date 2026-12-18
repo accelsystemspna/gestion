@@ -48,6 +48,13 @@ serve(async (req) => {
     const nombreTienda = `Mercado Libre — ${yo.nickname}`
     const { data: previa } = await admin.from('ml_cuentas').select('tienda_id').eq('org_id', org).maybeSingle()
     let tiendaId: number | null = previa?.tienda_id ?? null
+    // Al desconectar se borra ml_cuentas pero la tienda queda (inactiva, con sus ventas): al reconectar se reusa esa,
+    // así no se arma una tienda nueva vacía y las ventas viejas siguen en la misma.
+    if (!tiendaId) {
+      const { data: vieja } = await admin.from("tiendas").select("id").eq("user_id", org).eq("tipo", "mercadolibre")
+        .order("created_at").limit(1).maybeSingle()
+      tiendaId = vieja?.id ?? null
+    }
     if (tiendaId) {
       await admin.from('tiendas').update({ nombre: nombreTienda, activa: true }).eq('id', tiendaId)
     } else {
