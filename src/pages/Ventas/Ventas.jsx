@@ -6,7 +6,8 @@ import { fmtMoney } from '../../lib/format'
 import { calcInsumo, precioVenta } from '../../lib/pricing'
 import { ajustarStock, aplicarStockPropio } from '../../lib/stock'
 import { facturaEnPanel, sincronizarTicketCliente } from '../../lib/documentosCliente'
-import { receptorDeCliente, cuitValido, DOC_CONSUMIDOR } from '../../lib/cuit'
+import { receptorDeCliente, cuitValido, soloDigitos, fmtCuit, CONDICIONES_IVA, DOC_CONSUMIDOR } from '../../lib/cuit'
+import TraerDatosArca from '../../components/TraerDatosArca'
 import { materialesOcultos, paraElegir } from '../../lib/materiales'
 import { precioConPromoProducto, promoDeProducto, etiquetaOferta } from '../../lib/promos'
 
@@ -125,7 +126,7 @@ export default function Ventas() {
   const [showDetalle,      setShowDetalle]      = useState(false)
   const [cliEditMode,      setCliEditMode]      = useState(false)
   const [showNuevoCliente, setShowNuevoCliente] = useState(false)
-  const [nuevoCliForm,     setNuevoCliForm]     = useState({ nombre: '', telefono: '', email: '', direccion: '' })
+  const [nuevoCliForm,     setNuevoCliForm]     = useState({ nombre: '', telefono: '', email: '', direccion: '', cuit: '', cuit_tipo: 'CUIT', condicion_iva: 'Consumidor Final' })
   const [nuevoCliSaving,   setNuevoCliSaving]   = useState(false)
   const [detalleVentaId, setDetalleVentaId] = useState(null)
   const [ventasHoy,      setVentasHoy]      = useState([])
@@ -369,7 +370,8 @@ export default function Ventas() {
   useEffect(() => {
     const q = cliSearch.trim().toLowerCase()
     if (!q || cliente) { setCliResults([]); return }
-    setCliResults(clientes.filter(c => c.nombre.toLowerCase().includes(q)).slice(0, 6))
+    const dig = q.replace(/\D/g, '')
+    setCliResults(clientes.filter(c => c.nombre.toLowerCase().includes(q) || (dig.length >= 4 && String(c.cuit ?? '').includes(dig))).slice(0, 6))
   }, [cliSearch, clientes, cliente])
 
   // ── Lista activa (objeto completo) ───────────────────────────────────────
@@ -464,19 +466,26 @@ export default function Ventas() {
 
   // ── Crear nuevo cliente rápido ───────────────────────────────────────────
   const abrirNuevoCliente = () => {
-    setNuevoCliForm({ nombre: cliSearch.trim(), telefono: '', email: '', direccion: '' })
+    const q = cliSearch.trim()
+    const esCuit = soloDigitos(q).length === 11 && !/[a-z]/i.test(q)
+    setNuevoCliForm({ ...{ nombre: '', telefono: '', email: '', direccion: '', cuit: '', cuit_tipo: 'CUIT', condicion_iva: 'Consumidor Final' }, nombre: esCuit ? '' : q, cuit: esCuit ? fmtCuit(q) : '' })
     setCliResults([])
     setShowNuevoCliente(true)
   }
 
   const guardarNuevoCliente = async () => {
     if (!nuevoCliForm.nombre.trim() || nuevoCliSaving) return
+    const conCuit = !!nuevoCliForm.cuit.trim()
+    if (conCuit && !cuitValido(nuevoCliForm.cuit)) { alert(`Revisá el ${nuevoCliForm.cuit_tipo}: tiene que tener 11 números y el último no coincide.`); return }
     setNuevoCliSaving(true)
     const payload = {
       nombre:    nuevoCliForm.nombre.trim(),
       telefono:  nuevoCliForm.telefono.trim()  || null,
       email:     nuevoCliForm.email.trim()     || null,
       direccion: nuevoCliForm.direccion.trim() || null,
+      cuit:          conCuit ? soloDigitos(nuevoCliForm.cuit) : null,
+      cuit_tipo:     conCuit ? nuevoCliForm.cuit_tipo : null,
+      condicion_iva: conCuit ? nuevoCliForm.condicion_iva : null,
       org_id:    orgId,
     }
     const { data, error } = await supabase.from('clientes').insert(payload).select().single()
@@ -484,7 +493,7 @@ export default function Ventas() {
     setClientes(prev => [...prev, data].sort((a, b) => a.nombre.localeCompare(b.nombre)))
     selectCliente(data)
     setShowNuevoCliente(false)
-    setNuevoCliForm({ nombre: '', telefono: '', email: '', direccion: '' })
+    setNuevoCliForm({ nombre: '', telefono: '', email: '', direccion: '', cuit: '', cuit_tipo: 'CUIT', condicion_iva: 'Consumidor Final' })
     setNuevoCliSaving(false)
   }
 
@@ -823,7 +832,7 @@ export default function Ventas() {
                 <input
                   autoFocus
                   style={inp({ paddingLeft: 34 })}
-                  placeholder="Buscar cliente..."
+                  placeholder="Buscar cliente por nombre o CUIT..."
                   value={cliSearch}
                   onChange={e => setCliSearch(e.target.value)}
                   onBlur={() => { if (!cliSearch.trim()) setCliEditMode(false) }}
@@ -843,6 +852,15 @@ export default function Ventas() {
                         Sin coincidencias para "{cliSearch.trim()}"
                       </div>
                     )}
+                    <div
+                      onMouseDown={e => e.preventDefault()}
+                      onClick={() => { abrirNuevoCliente(); setCliEditMode(false) }}
+                      style={{ padding: '9px 12px', borderBottom: '1px solid var(--border)', cursor: 'pointer', fontSize: 13, fontWeight: 600, color: 'var(--primary)' }}
+                      onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-muted)'}
+                      onMouseLeave={e => e.currentTarget.style.background = 'var(--bg-card)'}
+                    >
+                      + Crear cliente «{cliSearch.trim()}» (con CUIT si hace falta)
+                    </div>
                     {cliResults.map(c => {
                       const listaC = listas.find(l => String(l.id) === String(c.lista_id))
                       const saldo = Number(c.saldo) || 0
@@ -1730,6 +1748,41 @@ export default function Ventas() {
                   value={nuevoCliForm.direccion}
                   onChange={e => setNuevoCliForm(p => ({ ...p, direccion: e.target.value }))} />
               </div>
+
+              {/* CUIT para facturar */}
+              <div style={{ display: 'grid', gridTemplateColumns: '90px 1fr', gap: 8 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)' }}>Documento</label>
+                  <select style={inp()} value={nuevoCliForm.cuit_tipo} onChange={e => setNuevoCliForm(p => ({ ...p, cuit_tipo: e.target.value }))}>
+                    <option>CUIT</option><option>CUIL</option>
+                  </select>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)' }}>{nuevoCliForm.cuit_tipo} (para facturar)</label>
+                  <input style={inp()} inputMode="numeric" placeholder="Opcional. Ej: 20-12345678-6"
+                    value={nuevoCliForm.cuit}
+                    onChange={e => setNuevoCliForm(p => ({ ...p, cuit: e.target.value }))} />
+                </div>
+              </div>
+              {nuevoCliForm.cuit.trim() && (
+                <>
+                  {!cuitValido(nuevoCliForm.cuit) && soloDigitos(nuevoCliForm.cuit).length >= 11 && (
+                    <div style={{ fontSize: 12, color: '#dc2626' }}>Ese {nuevoCliForm.cuit_tipo} no es válido: revisá los números.</div>
+                  )}
+                  <TraerDatosArca cuit={nuevoCliForm.cuit} onDatos={d => setNuevoCliForm(p => ({
+                    ...p,
+                    nombre: d.nombre || p.nombre,
+                    direccion: p.direccion.trim() ? p.direccion : (d.domicilio || ''),
+                    condicion_iva: CONDICIONES_IVA.includes(d.condicion_iva) ? d.condicion_iva : p.condicion_iva,
+                  }))} />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)' }}>Condición frente al IVA</label>
+                    <select style={inp()} value={nuevoCliForm.condicion_iva} onChange={e => setNuevoCliForm(p => ({ ...p, condicion_iva: e.target.value }))}>
+                      {CONDICIONES_IVA.map(v => <option key={v}>{v}</option>)}
+                    </select>
+                  </div>
+                </>
+              )}
 
             </div>
 
