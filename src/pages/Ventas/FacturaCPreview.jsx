@@ -44,7 +44,7 @@ export default function FacturaCPreview({ venta, items, arcaConfig, branding, fa
         </div>
 
         {/* ── FACTURA ────────────────────────────────────────────────────────── */}
-        <div style={{ background: 'white', borderRadius: 'var(--radius-sm)', overflow: 'hidden', boxShadow: '0 8px 32px rgba(0,0,0,0.35)', position: 'relative' }}>
+        <div style={{ background: 'white', color: '#1e293b', borderRadius: 'var(--radius-sm)', overflow: 'hidden', boxShadow: '0 8px 32px rgba(0,0,0,0.35)', position: 'relative' }}>
 
           {/* Marca de agua VISTA PREVIA */}
           {esPreview && (

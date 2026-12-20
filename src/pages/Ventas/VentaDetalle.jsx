@@ -573,7 +573,7 @@ export default function VentaDetalle({ ventaId, onClose, onUpdated }) {
                 </div>
               </div>
               {/* Datos */}
-              <div style={{ padding: '10px 14px', background: '#f8fafc', display: 'flex', justifyContent: 'space-between' }}>
+              <div style={{ padding: '10px 14px', background: 'var(--bg-muted)', display: 'flex', justifyContent: 'space-between' }}>
                 <div>
                   <div style={{ color: 'var(--text-muted)' }}>Nro</div>
                   <div style={{ fontWeight: 700, fontFamily: 'monospace' }}>
@@ -641,7 +641,7 @@ export default function VentaDetalle({ ventaId, onClose, onUpdated }) {
               </div>
             )}
 
-            <div style={{ background: '#f8fafc', borderRadius: 'var(--radius-sm)', padding: '10px 14px' }}>
+            <div style={{ background: 'var(--bg-muted)', borderRadius: 'var(--radius-sm)', padding: '10px 14px' }}>
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Total a facturar</div>
               <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--primary)' }}>{fmtMoney(venta.total)}</div>
               {venta.cliente_nombre && (
@@ -706,7 +706,7 @@ export default function VentaDetalle({ ventaId, onClose, onUpdated }) {
           <div className="modal-footer">
             <button className="btn" onClick={() => setShowFactModal(false)} disabled={emitiendo}>Cancelar</button>
             <button className="btn" onClick={() => setShowPreview(true)} disabled={emitiendo}
-              style={{ borderColor: '#1a3a5c', color: '#1a3a5c' }}>
+              style={{ borderColor: 'var(--border)', color: 'var(--text)' }}>
               Vista previa
             </button>
             <button className="btn btn-primary" onClick={emitirFacturaC} disabled={emitiendo}
