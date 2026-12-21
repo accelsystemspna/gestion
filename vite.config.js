@@ -11,6 +11,14 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    // La búsqueda por foto baja el motor (onnxruntime, ~21 MB) de jsDelivr: la copia local no se usa
+    // y no tiene sentido subirla al hosting en cada publicación.
+    {
+      name: 'sin-wasm-onnx',
+      generateBundle(_, bundle) {
+        for (const k of Object.keys(bundle)) if (/ort-wasm.*\.wasm$/.test(k)) delete bundle[k]
+      },
+    },
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: null,

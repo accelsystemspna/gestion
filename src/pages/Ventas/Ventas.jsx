@@ -25,6 +25,7 @@ const calcTarCost   = (tar, ts) => {
 const blankPieza     = { material_id: '', ancho: 0, alto: 0, cantidad: 1, gramos: 0, metros: 0, incremento: 0 }
 const blankTarifaSel = { tarifa_id: '', fab_minutos: 0, fab_segundos: 0, incremento: 0 }
 import VentaDetalle from './VentaDetalle'
+import BuscarPorFoto, { IconoCamara } from './BuscarPorFoto'
 import ImageThumb from '../../components/ImageThumb'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -109,6 +110,7 @@ export default function Ventas() {
   // ── Panel de productos ───────────────────────────────────────────────────
   const [catFiltro,  setCatFiltro]  = useState('')
   const [prodSearch, setProdSearch] = useState('')
+  const [showFoto,   setShowFoto]   = useState(false)
 
   // ── Carrito ──────────────────────────────────────────────────────────────
   const [items,          setItems]          = useState([])
@@ -971,13 +973,19 @@ export default function Ventas() {
 
           {/* Buscador + tabs de categorías */}
           <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <input
-              ref={prodSearchRef}
-              style={inp()}
-              placeholder="Buscar por nombre o código..."
-              value={prodSearch}
-              onChange={e => setProdSearch(e.target.value)}
-            />
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input
+                ref={prodSearchRef}
+                style={inp({ flex: 1 })}
+                placeholder="Buscar por nombre o código..."
+                value={prodSearch}
+                onChange={e => setProdSearch(e.target.value)}
+              />
+              <button type="button" onClick={() => setShowFoto(true)} title="Buscar por foto"
+                style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 6, padding: '0 12px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text)', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                <IconoCamara /> Foto
+              </button>
+            </div>
             <div style={{ display: 'flex', gap: 5, overflowX: 'auto', paddingBottom: 2 }}>
               <button onClick={() => setCatFiltro('')} style={tabBtn(!catFiltro)}>Todos</button>
               {categorias.map(c => (
@@ -1700,6 +1708,11 @@ export default function Ventas() {
             </div>
           </div>
         </div>
+      )}
+
+      {showFoto && (
+        <BuscarPorFoto productos={productos} lista={lista} listaSel={listaSel}
+          onAgregar={(p) => addProducto(p)} onClose={() => setShowFoto(false)} />
       )}
 
       {/* ══════════════════════════════════════════════════════════
