@@ -267,12 +267,16 @@ serve(async (req) => {
   // en cambio, si cambió de estado (ej. llegó la transferencia) se actualiza.
   const origenRef = `WC#${order.id}`
   const colsBase = 'id, estado, estado_web, factura_emitida, cliente_nombre, total'
-  let { data: existente, error: errExistente } = await admin
-    .from('ventas').select(colsBase + ', ' + COLS_PORTAL.join(', '))
-    .eq('origen_ref', origenRef).maybeSingle()
+  // Cada tienda numera sus pedidos por su cuenta (dos tiendas pueden tener un pedido 218): se busca solo entre los
+  // de ESTA tienda. Los que quedaron sin tienda (se borró y se volvió a crear) se aceptan si son del mismo negocio.
+  const buscarVenta = (cols: string) => admin.from('ventas').select(cols)
+    .eq('origen_ref', origenRef).eq('org_id', tienda.user_id)
+    .or(`tienda_id.eq.${tienda.id},tienda_id.is.null`)
+    .order('tienda_id', { nullsFirst: false }).limit(1).maybeSingle()
+  let { data: existente, error: errExistente } = await buscarVenta(colsBase + ', ' + COLS_PORTAL.join(', '))
   // Si todavía no se corrió supabase_mayorista_pedidos.sql, se busca sin esas columnas.
   if (errExistente && /column|schema cache/i.test(errExistente.message)) {
-    ;({ data: existente } = await admin.from('ventas').select(colsBase).eq('origen_ref', origenRef).maybeSingle())
+    ;({ data: existente } = await buscarVenta(colsBase))
   }
 
   if (existente) {
