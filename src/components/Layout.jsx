@@ -5,7 +5,7 @@ import { actualizarCostosCompartidos } from '../lib/materiales'
 import { supabase } from '../lib/supabase'
 import { fmtMoney } from '../lib/format'
 import { playCashRegisterSound, unlockAudio } from '../lib/sound'
-import { subscribeToPush, pushSupported } from '../lib/push'
+import { subscribeToPush, renovarPush, pushSupported } from '../lib/push'
 import MenuLateral from './MenuLateral'
 import { normalizarMenu } from '../lib/menu'
 
@@ -45,11 +45,14 @@ export default function Layout() {
       setSubState('denied')
       return
     }
-    navigator.serviceWorker.ready
-      .then((reg) => reg.pushManager.getSubscription())
-      .then((sub) => setSubState(sub ? 'subscribed' : 'unsubscribed'))
-      .catch(() => setSubState('unsubscribed'))
-  }, [])
+    // Se renueva mientras el programa está abierto: el servidor solo avisa a dispositivos con sesión.
+    const renovar = () => renovarPush()
+      .then((activo) => setSubState(activo ? 'subscribed' : 'unsubscribed'))
+      .catch((err) => console.warn('[push] no se pudo renovar:', err))
+    renovar()
+    const t = setInterval(renovar, 5 * 60 * 1000)
+    return () => clearInterval(t)
+  }, [user?.id])
 
   // Cerrar drawer al cambiar de ruta
   useEffect(() => { setOpen(false) }, [location.pathname])
@@ -137,7 +140,7 @@ export default function Layout() {
   const pedirPermisoNotif = async () => {
     setActivandoPush(true)
     try {
-      await subscribeToPush(orgId)
+      await subscribeToPush()
       setSubState('subscribed')
     } catch (err) {
       console.error('[push]', err)

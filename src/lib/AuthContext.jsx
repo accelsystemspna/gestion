@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { supabase, esAppInstalada } from './supabase'
+import { soltarPush } from './push'
 
 const AuthContext = createContext(null)
 
@@ -90,10 +91,17 @@ export function AuthProvider({ children }) {
     return r
   }
 
+  // Cierra solo la sesión de este dispositivo (las demás computadoras y el celular siguen abiertos).
   const signOut = () => {
     borrarInicioSesion()
-    return supabase.auth.signOut()
+    return supabase.auth.signOut({ scope: 'local' })
   }
+
+  // Sin sesión, este dispositivo no recibe avisos de ventas (cubre cerrar sesión, que venza,
+  // y abrir el programa sin haber entrado).
+  useEffect(() => {
+    if (!loading && !userId) soltarPush()
+  }, [loading, userId])
 
   // Navegador (no la app instalada): si pasó más de un día desde que se inició sesión,
   // se cierra sola — aunque la pestaña haya quedado abierta todo ese tiempo. Se revisa

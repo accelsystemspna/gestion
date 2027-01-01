@@ -26,7 +26,15 @@ export async function sendPushToOrg(
     return { enviados: 0, total: 0 }
   }
 
-  const { data: subs } = await admin.from('push_subscriptions').select('*').eq('org_id', orgId)
+  // Solo dispositivos con sesión vigente (ver supabase_push_por_sesion.sql) y cuyo usuario
+  // siga perteneciendo hoy a este negocio.
+  const { data: vigentes } = await admin.from('push_subscriptions').select('*')
+    .eq('org_id', orgId).not('user_id', 'is', null).gt('vigente_hasta', new Date().toISOString())
+  if (!vigentes?.length) return { enviados: 0, total: 0 }
+  const { data: perfiles } = await admin.from('profiles').select('id, org_id')
+    .in('id', vigentes.map((s: any) => s.user_id))
+  const orgDe = Object.fromEntries((perfiles ?? []).map((p: any) => [p.id, p.org_id]))
+  const subs = vigentes.filter((s: any) => (orgDe[s.user_id] ?? s.user_id) === orgId)
   if (!subs?.length) return { enviados: 0, total: 0 }
 
   let enviados = 0

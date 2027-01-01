@@ -6,6 +6,9 @@ import { expandirCombos } from './combos.ts'
 import { sendPushToOrg } from './webpush.ts'
 import { facturarVentaML } from './ml_facturar.ts'
 
+// Un aviso de ML solo crea una venta si se cerró hace menos de estos días.
+const DIAS_MAX_AVISO = 30
+
 type Cuenta = { org_id: string, ml_user_id: number, tienda_id: number | null }
 
 // Estado de la orden (+ del envío) de ML → fase del pedido en el programa.
@@ -105,6 +108,14 @@ export async function procesarOrdenML(
 
   // Solo entran ventas con el pago acreditado (o canceladas que nunca vimos: no tiene sentido importarlas).
   if (order.status !== 'paid') return { ok: true, accion: 'ignorada' }
+
+  // ML a veces manda avisos de ventas viejas (de antes de conectar la cuenta): no son ventas nuevas.
+  // La importación manual (sinPush) sí puede traer más atrás, porque la pide la persona.
+  const cerrada = new Date(order.date_closed ?? order.date_created).getTime()
+  if (!opts.sinPush && Date.now() - cerrada > DIAS_MAX_AVISO * 86400_000) {
+    console.log('[ml] aviso de una venta vieja, no se carga:', order.id, order.date_closed ?? order.date_created)
+    return { ok: true, accion: 'ignorada' }
+  }
 
   const { data: maxData } = await admin.from('ventas').select('numero').order('numero', { ascending: false }).limit(1)
   const numero = (maxData?.[0]?.numero ?? 0) + 1
